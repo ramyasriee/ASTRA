@@ -156,6 +156,7 @@ class SimulatorRunner:
             stmt = (
                 select(Shipment)
                 .where(Shipment.status != "delivered")
+                .order_by(Shipment.id)
                 .options(selectinload(Shipment.order).selectinload(Order.promise))
             )
             shipments = (await session.execute(stmt)).scalars().all()

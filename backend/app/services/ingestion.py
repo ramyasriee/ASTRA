@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+import math
 from typing import Any
 import uuid
 
@@ -152,9 +153,12 @@ def _parse_coord(value: object, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         raise InvalidEventPayloadError(f"payload.{name} must be numeric")
     try:
-        return float(value)
+        parsed = float(value)
     except ValueError as exc:
         raise InvalidEventPayloadError(f"Invalid payload.{name}: {value}") from exc
+    if not math.isfinite(parsed):
+        raise InvalidEventPayloadError(f"payload.{name} must be a finite number")
+    return parsed
 
 
 async def ingest_event(

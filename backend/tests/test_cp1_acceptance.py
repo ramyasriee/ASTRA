@@ -281,6 +281,18 @@ async def test_malformed_event_payload_returns_422(tmp_path):
             )
             assert res.status_code == 422
 
+            nan_res = await client.post(
+                "/api/events",
+                json={
+                    "event_id": str(uuid.uuid4()),
+                    "shipment_id": "SHP-101",
+                    "type": "gps_ping",
+                    "payload": {"lat": "nan", "lng": 77.59},
+                    "occurred_at": datetime.now(timezone.utc).isoformat(),
+                },
+            )
+            assert nan_res.status_code == 422
+
 
 @pytest.mark.asyncio
 async def test_simulator_preserves_external_delay(tmp_path):
@@ -469,6 +481,12 @@ async def test_configurable_port_cors_preflight_and_postgres_url_normalization(t
     url, args = normalize_db_url("postgres://user:pass@db.example.com:5432/postgres?sslmode=require")
     assert url == "postgresql+asyncpg://user:pass@db.example.com:5432/postgres"
     assert args == {"ssl": "require"}
+
+    pooler_url, pooler_args = normalize_db_url(
+        "postgresql://postgres.proj:secret@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?pgbouncer=true"
+    )
+    assert pooler_url == "postgresql+asyncpg://postgres.proj:secret@aws-0-ap-south-1.pooler.supabase.com:6543/postgres"
+    assert pooler_args == {"ssl": "require", "statement_cache_size": 0}
 
     db_url = f"sqlite+aiosqlite:///{tmp_path / 'test_cors.db'}"
     app = create_app(

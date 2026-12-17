@@ -4,9 +4,6 @@
 
 Built for **EXCEPTIONS 2026 — Path 4: The Dunder Mifflin Supply Chain Disaster** (Checkpoint 1: Real-Time Shipment Visibility, configured for **Bengaluru & Karnataka, India**).
 
-- **CP1 Deadline:** `[TBD]`
-- **Team Size:** `[TBD]`
-
 ---
 
 ## Problem Statement

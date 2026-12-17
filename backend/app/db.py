@@ -25,6 +25,13 @@ def normalize_db_url(url: str) -> tuple[str, dict[str, object]]:
         ssl_mode = query.pop("sslmode")[0]
         if ssl_mode and ssl_mode != "disable":
             connect_args["ssl"] = ssl_mode
+    elif parsed.hostname and parsed.hostname.endswith((".supabase.co", ".supabase.com")):
+        connect_args["ssl"] = "require"
+
+    pgbouncer_flag = query.pop("pgbouncer", [""])[0].lower()
+    if parsed.port == 6543 or pgbouncer_flag == "true":
+        connect_args["statement_cache_size"] = 0
+
     cleaned_query = urlencode({k: v[0] for k, v in query.items()})
     normalized = urlunparse(parsed._replace(query=cleaned_query))
     return normalized, connect_args
