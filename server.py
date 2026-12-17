@@ -60,16 +60,37 @@ class LogisticsHandler(BaseHTTPRequestHandler):
         return json.loads(raw) if raw.strip() else {}
 
     def _serve_static(self, req_path: str) -> None:
-        rel_path = "index.html" if req_path in ("", "/") else req_path.lstrip("/")
+        clean_path = req_path.split("?", 1)[0]
+        if clean_path in ("", "/"):
+            rel_path = "index.html"
+        elif clean_path == "/dashboard":
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", "/dashboard/")
+            self.end_headers()
+            return
+        elif clean_path == "/dashboard/":
+            rel_path = "dashboard/index.html"
+        else:
+            rel_path = clean_path.lstrip("/")
         target = (PUBLIC_DIR / rel_path).resolve()
         if not str(target).startswith(str(PUBLIC_DIR.resolve())) or not target.is_file():
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
             return
 
         mime_type, _ = mimetypes.guess_type(str(target))
+        ext_fallbacks = {
+            ".js": "application/javascript",
+            ".mjs": "application/javascript",
+            ".css": "text/css",
+            ".svg": "image/svg+xml",
+            ".html": "text/html",
+            ".json": "application/json",
+            ".map": "application/json",
+        }
+        resolved_mime = ext_fallbacks.get(target.suffix.lower()) or mime_type or "application/octet-stream"
         content = target.read_bytes()
         self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", f"{mime_type or 'application/octet-stream'}; charset=utf-8")
+        self.send_header("Content-Type", f"{resolved_mime}; charset=utf-8")
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
