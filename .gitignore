@@ -21,6 +21,7 @@ dist/
 dist-ssr/
 *.local
 *.tsbuildinfo
+.vercel/
 
 # OS / IDE
 .DS_Store

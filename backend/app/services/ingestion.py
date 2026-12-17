@@ -6,7 +6,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from app.models.schemas import (
     DashboardKPIs,
@@ -31,8 +31,8 @@ class InvalidEventPayloadError(Exception):
 
 def _shipment_base_query():
     return select(Shipment).options(
-        selectinload(Shipment.supplier),
-        selectinload(Shipment.order).selectinload(Order.promise),
+        joinedload(Shipment.supplier),
+        joinedload(Shipment.order).joinedload(Order.promise),
     )
 
 
@@ -279,7 +279,7 @@ async def ingest_event(
 
     await session.commit()
 
-    if ws_manager is not None:
+    if ws_manager is not None and ws_manager.active_count > 0:
         dashboard = await list_shipments_dashboard(session)
         updated_summary = next(s for s in dashboard.shipments if s.id == shipment.id)
         await ws_manager.broadcast_json(

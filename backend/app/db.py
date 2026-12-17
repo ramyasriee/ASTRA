@@ -16,7 +16,7 @@ def normalize_db_url(url: str) -> tuple[str, dict[str, object]]:
         url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
 
     if url.startswith("sqlite"):
-        return url, {"check_same_thread": False}
+        return url, {"check_same_thread": False, "timeout": 30}
 
     parsed = urlparse(url)
     query = parse_qs(parsed.query, keep_blank_values=True)

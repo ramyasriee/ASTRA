@@ -83,7 +83,7 @@ class SimulatorRunner:
         self._silenced.add(shipment_id)
 
     async def _post_event(self, client: httpx.AsyncClient, event_body: dict[str, Any]) -> dict[str, Any]:
-        resp = await client.post("/api/events", json=event_body, timeout=5.0)
+        resp = await client.post("/api/events", json=event_body, timeout=15.0)
         resp.raise_for_status()
         self._last_events[event_body["shipment_id"]] = event_body
         return resp.json()
@@ -147,7 +147,7 @@ class SimulatorRunner:
                 }
 
         async with self._make_client() as client:
-            resp = await client.post("/api/events", json=event_body, timeout=5.0)
+            resp = await client.post("/api/events", json=event_body, timeout=15.0)
             resp.raise_for_status()
             return resp.json()
 
@@ -168,6 +168,7 @@ class SimulatorRunner:
         current_tick = self._tick_count
         self._tick_count += 1
 
+        pending_events: list[dict[str, Any]] = []
         for idx, shipment in enumerate(shipments):
             if shipment.id in self._silenced or shipment.status == "silent":
                 continue
@@ -203,22 +204,32 @@ class SimulatorRunner:
                 if eta > due_at:
                     eta = due_at - timedelta(minutes=5)
 
-            event_body = {
-                "event_id": str(uuid.uuid4()),
-                "shipment_id": shipment.id,
-                "type": "delivered" if is_delivered else "gps_ping",
-                "payload": {
-                    "lat": lat,
-                    "lng": lng,
-                    "eta": (now if is_delivered else eta).isoformat(),
-                    "progress_pct": round(next_p * 100, 1),
-                },
-                "occurred_at": utc_now().isoformat(),
-            }
-            try:
-                await self._post_event(client, event_body)
-            except Exception as exc:
-                logger.warning("Simulator failed to post event for %s: %s", shipment.id, exc)
+            pending_events.append(
+                {
+                    "event_id": str(uuid.uuid4()),
+                    "shipment_id": shipment.id,
+                    "type": "delivered" if is_delivered else "gps_ping",
+                    "payload": {
+                        "lat": lat,
+                        "lng": lng,
+                        "eta": (now if is_delivered else eta).isoformat(),
+                        "progress_pct": round(next_p * 100, 1),
+                    },
+                    "occurred_at": utc_now().isoformat(),
+                }
+            )
+
+        semaphore = asyncio.Semaphore(5)
+
+        async def _send(event_body: dict[str, Any]) -> None:
+            async with semaphore:
+                try:
+                    await self._post_event(client, event_body)
+                except Exception as exc:
+                    logger.warning("Simulator failed to post event for %s: %s", event_body["shipment_id"], exc)
+
+        if pending_events:
+            await asyncio.gather(*(_send(ev) for ev in pending_events))
 
     async def run_forever(self) -> None:
         self._running = True

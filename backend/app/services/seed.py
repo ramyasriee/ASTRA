@@ -390,7 +390,7 @@ async def reset_demo_data(session: AsyncSession) -> None:
     await session.execute(delete(Promise))
     await session.execute(delete(Order))
     await session.execute(delete(Supplier))
-    await session.commit()
+    await session.flush()
     await _populate_seed_rows(session)
 
 
