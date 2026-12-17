@@ -1,4 +1,5 @@
 import { Activity, AlertTriangle, CheckCircle2, Radio, Wifi, WifiOff } from 'lucide-react'
+import { formatUtcTime } from '../lib/format'
 import type { ConnectionState, DashboardKPIs } from '../lib/types'
 
 interface HeaderKPIProps {
@@ -50,7 +51,7 @@ export function HeaderKPI({ kpis, simulated, connectionState, lastUpdatedAt }: H
           </span>
           {lastUpdatedAt && (
             <span className="hidden text-[11px] text-[#786B5D] sm:inline">
-              · {new Date(lastUpdatedAt).toLocaleTimeString()}
+              · {formatUtcTime(lastUpdatedAt)}
             </span>
           )}
         </div>

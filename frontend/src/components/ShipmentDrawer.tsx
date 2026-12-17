@@ -1,20 +1,15 @@
 import { useEffect, useState } from 'react'
-import { AlertCircle, CheckCircle2, Clock, Copy, MapPin, Radio, RotateCcw, X, Zap } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Clock, MapPin, RotateCcw, X } from 'lucide-react'
 import { fetchShipmentDetail } from '../lib/api'
+import { formatUtcTime } from '../lib/format'
+import { STATUS_META } from '../lib/statusMeta'
 import type { ShipmentDetailResponse, ShipmentSummary } from '../lib/types'
 
 interface ShipmentDrawerProps {
   shipmentId: string | null
   liveShipment: ShipmentSummary | undefined
+  auditTick: number
   onClose: () => void
-  onDelay: (id: string) => void
-  onSilence: (id: string) => void
-  onDuplicate: (id: string) => void
-}
-
-function formatUtcAndLocal(iso: string): string {
-  const d = new Date(iso)
-  return `${d.toLocaleTimeString()} (${d.toISOString().slice(11, 19)} UTC)`
 }
 
 function eventBadgeClass(type: string): string {
@@ -28,10 +23,8 @@ function eventBadgeClass(type: string): string {
 export function ShipmentDrawer({
   shipmentId,
   liveShipment,
+  auditTick,
   onClose,
-  onDelay,
-  onSilence,
-  onDuplicate,
 }: ShipmentDrawerProps) {
   const [detail, setDetail] = useState<ShipmentDetailResponse | null>(null)
   const [loading, setLoading] = useState(false)
@@ -65,14 +58,14 @@ export function ShipmentDrawer({
     return () => {
       cancelled = true
     }
-  }, [shipmentId, lastEventKey, liveStatus])
+  }, [shipmentId, lastEventKey, liveStatus, auditTick])
 
   if (!shipmentId) return null
 
-  const s = liveShipment ?? detail?.shipment
-  const dueMs = s ? new Date(s.due_at).getTime() : 0
-  const etaMs = s ? new Date(s.eta).getTime() : 0
-  const deltaMin = s ? Math.round((etaMs - dueMs) / 60000) : 0
+  const shipment = liveShipment ?? detail?.shipment
+  const dueMs = shipment ? new Date(shipment.due_at).getTime() : 0
+  const etaMs = shipment ? new Date(shipment.eta).getTime() : 0
+  const deltaMin = shipment ? Math.round((etaMs - dueMs) / 60000) : 0
 
   return (
     <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col border-l-2 border-[#3A3128] bg-[#F6F1E7] shadow-2xl">
@@ -80,21 +73,15 @@ export function ShipmentDrawer({
         <div>
           <div className="flex items-center gap-2">
             <span className="font-mono text-sm font-black text-[#1E1B18]">{shipmentId}</span>
-            {s && (
+            {shipment && (
               <span
-                className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
-                  s.status === 'at_risk' || s.status === 'silent'
-                    ? 'stamp-alert'
-                    : s.status === 'delivered'
-                      ? 'border border-sky-700 bg-sky-100 text-sky-900'
-                      : 'border border-emerald-700 bg-emerald-100 text-emerald-900'
-                }`}
+                className={`${STATUS_META[shipment.status].pillClass} rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase`}
               >
-                {s.status.replace('_', ' ')}
+                {STATUS_META[shipment.status].label}
               </span>
             )}
           </div>
-          {s && <div className="text-xs font-semibold text-[#5C5248]">{s.customer}</div>}
+          {shipment && <div className="text-xs font-semibold text-[#5C5248]">{shipment.customer}</div>}
         </div>
         <button
           type="button"
@@ -107,77 +94,49 @@ export function ShipmentDrawer({
       </div>
 
       <div className="flex-1 space-y-4 overflow-y-auto p-4">
-        {s && (
-          <>
-            <div className="manila-card space-y-2 rounded p-3 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-mono font-bold uppercase text-[#5C5248]">Promise Folder</span>
-                <span className="font-mono font-bold text-[#1E1B18]">
-                  ${s.value.toLocaleString()}
-                </span>
-              </div>
-              <div className="text-sm font-bold text-[#1E1B18]">
-                {s.quantity}x {s.product}
-              </div>
-              <div className="grid grid-cols-2 gap-2 border-t border-[#DFC99B] pt-2">
-                <div>
-                  <div className="text-[10px] uppercase text-[#5C5248]">Route</div>
-                  <div className="font-semibold">
-                    {s.origin} → {s.destination}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] uppercase text-[#5C5248]">Supplier</div>
-                  <div className="font-semibold">{s.supplier_name}</div>
-                </div>
-                <div>
-                  <div className="text-[10px] uppercase text-[#5C5248]">Promised By</div>
-                  <div className="font-mono font-bold">
-                    {new Date(s.due_at).toLocaleTimeString()}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] uppercase text-[#5C5248]">Projected ETA</div>
-                  <div
-                    className={`font-mono font-bold ${
-                      deltaMin > 0 ? 'text-red-700' : 'text-emerald-800'
-                    }`}
-                  >
-                    {new Date(s.eta).toLocaleTimeString()} (
-                    {deltaMin > 0 ? `+${deltaMin}m late` : `${Math.abs(deltaMin)}m buffer`})
-                  </div>
+        {shipment && (
+          <div className="manila-card space-y-2 rounded p-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-mono font-bold uppercase text-[#5C5248]">Promise Folder</span>
+              <span className="font-mono font-bold text-[#1E1B18]">
+                ${shipment.value.toLocaleString()}
+              </span>
+            </div>
+            <div className="text-sm font-bold text-[#1E1B18]">
+              {shipment.quantity}x {shipment.product}
+            </div>
+            <div className="grid grid-cols-2 gap-2 border-t border-[#DFC99B] pt-2">
+              <div>
+                <div className="text-[10px] uppercase text-[#5C5248]">Route</div>
+                <div className="font-semibold">
+                  {shipment.origin} → {shipment.destination}
                 </div>
               </div>
-              <div className="flex items-center gap-1 pt-1 font-mono text-[11px] text-[#5C5248]">
-                <MapPin className="h-3.5 w-3.5" />
-                {s.last_lat.toFixed(4)}, {s.last_lng.toFixed(4)}
+              <div>
+                <div className="text-[10px] uppercase text-[#5C5248]">Supplier</div>
+                <div className="font-semibold">{shipment.supplier_name}</div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase text-[#5C5248]">Promised By</div>
+                <div className="font-mono font-bold">{formatUtcTime(shipment.due_at)}</div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase text-[#5C5248]">Projected ETA</div>
+                <div
+                  className={`font-mono font-bold ${
+                    deltaMin > 0 ? 'text-red-700' : 'text-emerald-800'
+                  }`}
+                >
+                  {formatUtcTime(shipment.eta)} (
+                  {deltaMin > 0 ? `+${deltaMin}m late` : `${Math.abs(deltaMin)}m buffer`})
+                </div>
               </div>
             </div>
-
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => onDelay(s.id)}
-                className="flex cursor-pointer items-center gap-1 rounded border border-red-800 bg-red-700 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-red-800"
-              >
-                <Zap className="h-3.5 w-3.5" /> Delay Truck
-              </button>
-              <button
-                type="button"
-                onClick={() => onSilence(s.id)}
-                className="flex cursor-pointer items-center gap-1 rounded border border-amber-800 bg-amber-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
-              >
-                <Radio className="h-3.5 w-3.5" /> Silence Truck
-              </button>
-              <button
-                type="button"
-                onClick={() => onDuplicate(s.id)}
-                className="flex cursor-pointer items-center gap-1 rounded border border-[#3A3128] bg-[#F2E4C6] px-2.5 py-1.5 text-xs font-bold text-[#1E1B18] hover:bg-[#E7D8B9]"
-              >
-                <Copy className="h-3.5 w-3.5" /> Send Duplicate
-              </button>
+            <div className="flex items-center gap-1 pt-1 font-mono text-[11px] text-[#5C5248]">
+              <MapPin className="h-3.5 w-3.5" />
+              {shipment.last_lat.toFixed(4)}, {shipment.last_lng.toFixed(4)}
             </div>
-          </>
+          </div>
         )}
 
         <div>
@@ -210,7 +169,7 @@ export function ShipmentDrawer({
                   </span>
                   <span className="flex items-center gap-1 font-mono text-[10px] text-[#5C5248]">
                     <Clock className="h-3 w-3" />
-                    {formatUtcAndLocal(ev.occurred_at)}
+                    {formatUtcTime(ev.occurred_at)}
                   </span>
                 </div>
                 <div className="mt-1.5 flex items-center gap-1.5 font-mono text-[10px] text-[#6E532C]">

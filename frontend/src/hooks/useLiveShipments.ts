@@ -3,7 +3,8 @@ import { fetchDashboard, getWsUrl } from '../lib/api'
 import type { ConnectionState, DashboardKPIs, ShipmentSummary } from '../lib/types'
 
 interface WsMessage {
-  type: 'state_sync' | 'shipment_updated'
+  type: 'state_sync' | 'shipment_updated' | 'event_recorded'
+  simulated?: boolean
   dashboard?: {
     simulated: boolean
     kpis: DashboardKPIs
@@ -11,6 +12,7 @@ interface WsMessage {
   }
   shipment?: ShipmentSummary
   kpis?: DashboardKPIs
+  shipment_id?: string
 }
 
 const EMPTY_KPIS: DashboardKPIs = {
@@ -19,7 +21,7 @@ const EMPTY_KPIS: DashboardKPIs = {
   at_risk: 0,
   silent: 0,
   delivered: 0,
-  promises_on_track_pct: 100,
+  promises_on_track_pct: 0,
 }
 
 export function useLiveShipments() {
@@ -29,6 +31,7 @@ export function useLiveShipments() {
   const [connectionState, setConnectionState] = useState<ConnectionState>('connecting')
   const [error, setError] = useState<string | null>(null)
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null)
+  const [auditTickByShipment, setAuditTickByShipment] = useState<Record<string, number>>({})
 
   const reconnectAttemptRef = useRef(0)
   const reconnectTimerRef = useRef<number | null>(null)
@@ -66,10 +69,7 @@ export function useLiveShipments() {
         reconnectAttemptRef.current = 0
         setConnectionState('connected')
         setError(null)
-        // Always refetch full state on connect/reconnect to guarantee zero missed events
         if (wasReconnect) {
-          void refreshFullState()
-        } else {
           void refreshFullState()
         }
       }
@@ -94,7 +94,11 @@ export function useLiveShipments() {
               return copy
             })
             setKpis(nextKpis)
+            if (typeof msg.simulated === 'boolean') setSimulated(msg.simulated)
             setLastUpdatedAt(new Date().toISOString())
+          } else if (msg.type === 'event_recorded' && msg.shipment_id) {
+            const sid = msg.shipment_id
+            setAuditTickByShipment((prev) => ({ ...prev, [sid]: (prev[sid] ?? 0) + 1 }))
           }
         } catch {
           // Ignore malformed frame
@@ -134,6 +138,7 @@ export function useLiveShipments() {
     connectionState,
     error,
     lastUpdatedAt,
+    auditTickByShipment,
     refreshFullState,
   }
 }

@@ -256,6 +256,61 @@ def test_websocket_receives_initial_sync_and_live_updates(tmp_path):
 
             update_msg = ws.receive_json()
             assert update_msg["type"] == "shipment_updated"
+            assert update_msg["simulated"] is True
             assert update_msg["shipment"]["id"] == target["id"]
             assert update_msg["shipment"]["status"] == "at_risk"
             assert update_msg["kpis"]["at_risk"] == 1
+
+
+@pytest.mark.asyncio
+async def test_malformed_event_payload_returns_422(tmp_path):
+    db_url = f"sqlite+aiosqlite:///{tmp_path / 'test_422.db'}"
+    app = create_app(database_url=db_url, start_background_tasks=False)
+
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            res = await client.post(
+                "/api/events",
+                json={
+                    "event_id": str(uuid.uuid4()),
+                    "shipment_id": "SHP-101",
+                    "type": "gps_ping",
+                    "payload": {"lat": "not-a-number", "lng": -75.0},
+                    "occurred_at": datetime.now(timezone.utc).isoformat(),
+                },
+            )
+            assert res.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_simulator_preserves_external_delay(tmp_path):
+    db_url = f"sqlite+aiosqlite:///{tmp_path / 'test_sim_preserve.db'}"
+    app = create_app(database_url=db_url, start_background_tasks=False)
+
+    async with app.router.lifespan_context(app):
+        transport = ASGITransport(app=app)
+        app.state.simulator.set_transport(transport)
+
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            target = (await client.get("/api/shipments")).json()["shipments"][0]
+            due_at = datetime.fromisoformat(target["due_at"])
+            await client.post(
+                "/api/events",
+                json={
+                    "event_id": str(uuid.uuid4()),
+                    "shipment_id": target["id"],
+                    "type": "eta_delayed",
+                    "payload": {
+                        "lat": target["last_lat"],
+                        "lng": target["last_lng"],
+                        "eta": (due_at + timedelta(minutes=60)).isoformat(),
+                    },
+                    "occurred_at": (datetime.now(timezone.utc) + timedelta(seconds=2)).isoformat(),
+                },
+            )
+
+            # Run a simulator tick and ensure SHP-101 stays at_risk
+            await app.state.simulator.step_once(client)
+            after = (await client.get(f"/api/shipments/{target['id']}")).json()
+            assert after["shipment"]["status"] == "at_risk"
+

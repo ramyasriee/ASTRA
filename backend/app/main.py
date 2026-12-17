@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes import router
 from app.config import Settings, get_settings
 from app.db import Base, make_engine, make_session_factory
-from app.services.ingestion import check_silent_shipments, list_shipments_dashboard
+from app.services.ingestion import build_state_sync_message, check_silent_shipments
 from app.services.seed import seed_if_empty
 from app.simulator.runner import SimulatorRunner
 from app.ws.manager import ConnectionManager
@@ -41,7 +41,8 @@ def create_app(
     if database_url is not None:
         settings.database_url = database_url
 
-    run_bg = settings.simulator_enabled if start_background_tasks is None else start_background_tasks
+    run_silence = True if start_background_tasks is None else start_background_tasks
+    run_simulator = settings.simulator_enabled if start_background_tasks is None else start_background_tasks
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -68,8 +69,9 @@ def create_app(
             await seed_if_empty(session)
 
         tasks: list[asyncio.Task[None]] = []
-        if run_bg:
+        if run_silence:
             tasks.append(asyncio.create_task(_silence_loop(app)))
+        if run_simulator:
             tasks.append(asyncio.create_task(simulator.run_forever()))
 
         try:
@@ -100,10 +102,8 @@ def create_app(
         await ws_manager.connect(websocket)
         try:
             async with app.state.session_factory() as session:
-                dashboard = await list_shipments_dashboard(session)
-            await websocket.send_json(
-                {"type": "state_sync", "dashboard": dashboard.model_dump(mode="json")}
-            )
+                sync_msg = await build_state_sync_message(session)
+            await websocket.send_json(sync_msg)
             while True:
                 await websocket.receive_text()
         except WebSocketDisconnect:

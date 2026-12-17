@@ -14,8 +14,16 @@ import {
 } from '../lib/api'
 
 export function DashboardPage() {
-  const { shipments, kpis, simulated, connectionState, error, lastUpdatedAt, refreshFullState } =
-    useLiveShipments()
+  const {
+    shipments,
+    kpis,
+    simulated,
+    connectionState,
+    error,
+    lastUpdatedAt,
+    auditTickByShipment,
+    refreshFullState,
+  } = useLiveShipments()
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [chaosTargetId, setChaosTargetId] = useState<string>('SHP-101')
   const [speed, setSpeed] = useState<number>(1.0)
@@ -122,10 +130,8 @@ export function DashboardPage() {
       <ShipmentDrawer
         shipmentId={selectedId}
         liveShipment={liveSelectedShipment}
+        auditTick={selectedId ? (auditTickByShipment[selectedId] ?? 0) : 0}
         onClose={() => setSelectedId(null)}
-        onDelay={handleDelay}
-        onSilence={handleSilence}
-        onDuplicate={handleDuplicate}
       />
     </div>
   )

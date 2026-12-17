@@ -1,8 +1,8 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, Uuid
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -84,7 +84,12 @@ class Event(Base):
     __tablename__ = "events"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    event_id: Mapped[str] = mapped_column(String(36), unique=True, nullable=False, index=True)
+    event_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False).with_variant(PG_UUID(as_uuid=False), "postgresql"),
+        unique=True,
+        nullable=False,
+        index=True,
+    )
     shipment_id: Mapped[str] = mapped_column(ForeignKey("shipments.id"), nullable=False, index=True)
     type: Mapped[str] = mapped_column(String(48), nullable=False)
     payload: Mapped[dict[str, Any]] = mapped_column(PortableJSON, nullable=False, default=dict)

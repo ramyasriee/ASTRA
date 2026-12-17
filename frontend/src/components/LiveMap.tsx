@@ -1,18 +1,12 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import maplibregl from 'maplibre-gl'
-import type { ShipmentStatus, ShipmentSummary } from '../lib/types'
+import { STATUS_META } from '../lib/statusMeta'
+import type { ShipmentSummary } from '../lib/types'
 
 interface LiveMapProps {
   shipments: ShipmentSummary[]
   selectedId: string | null
   onSelect: (id: string) => void
-}
-
-const STATUS_COLORS: Record<ShipmentStatus, string> = {
-  on_time: '#22C55E',
-  at_risk: '#EF4444',
-  silent: '#F59E0B',
-  delivered: '#38BDF8',
 }
 
 const DARK_RASTER_STYLE: maplibregl.StyleSpecification = {
@@ -45,8 +39,35 @@ export function LiveMap({ shipments, selectedId, onSelect }: LiveMapProps) {
   const mapRef = useRef<maplibregl.Map | null>(null)
   const mapLoadedRef = useRef(false)
   const markersRef = useRef<Map<string, maplibregl.Marker>>(new Map())
+  const shipmentsRef = useRef<ShipmentSummary[]>(shipments)
+  const selectedIdRef = useRef<string | null>(selectedId)
   const onSelectRef = useRef(onSelect)
+
+  shipmentsRef.current = shipments
+  selectedIdRef.current = selectedId
   onSelectRef.current = onSelect
+
+  const syncRouteLines = useCallback((map: maplibregl.Map) => {
+    if (!mapLoadedRef.current) return
+    const source = map.getSource('routes') as maplibregl.GeoJSONSource | undefined
+    if (!source) return
+
+    source.setData({
+      type: 'FeatureCollection',
+      features: shipmentsRef.current.map((shipment) => ({
+        type: 'Feature',
+        properties: {
+          id: shipment.id,
+          color: STATUS_META[shipment.status].color,
+          selected: shipment.id === selectedIdRef.current,
+        },
+        geometry: {
+          type: 'LineString',
+          coordinates: shipment.route.map(([lat, lng]) => [lng, lat]),
+        },
+      })),
+    })
+  }, [])
 
   // Initialize MapLibre instance once
   useEffect(() => {
@@ -78,6 +99,7 @@ export function LiveMap({ shipments, selectedId, onSelect }: LiveMapProps) {
           'line-dasharray': [2, 2],
         },
       })
+      syncRouteLines(map)
     })
 
     mapRef.current = map
@@ -89,33 +111,14 @@ export function LiveMap({ shipments, selectedId, onSelect }: LiveMapProps) {
       map.remove()
       mapRef.current = null
     }
-  }, [])
+  }, [syncRouteLines])
 
   // Sync routes & truck markers whenever shipments or selectedId changes
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
 
-    if (mapLoadedRef.current) {
-      const source = map.getSource('routes') as maplibregl.GeoJSONSource | undefined
-      if (source) {
-        source.setData({
-          type: 'FeatureCollection',
-          features: shipments.map((s) => ({
-            type: 'Feature',
-            properties: {
-              id: s.id,
-              color: STATUS_COLORS[s.status],
-              selected: s.id === selectedId,
-            },
-            geometry: {
-              type: 'LineString',
-              coordinates: s.route.map(([lat, lng]) => [lng, lat]),
-            },
-          })),
-        })
-      }
-    }
+    syncRouteLines(map)
 
     const activeIds = new Set(shipments.map((s) => s.id))
     for (const [id, marker] of markersRef.current.entries()) {
@@ -126,7 +129,7 @@ export function LiveMap({ shipments, selectedId, onSelect }: LiveMapProps) {
     }
 
     for (const shipment of shipments) {
-      const color = STATUS_COLORS[shipment.status]
+      const color = STATUS_META[shipment.status].color
       const isSelected = shipment.id === selectedId
       let marker = markersRef.current.get(shipment.id)
 
@@ -164,24 +167,20 @@ export function LiveMap({ shipments, selectedId, onSelect }: LiveMapProps) {
         dot.style.boxShadow = isSelected ? '0 0 0 4px rgba(246,241,231,0.45)' : '0 2px 6px rgba(0,0,0,0.6)'
       }
     }
-  }, [shipments, selectedId])
+  }, [shipments, selectedId, syncRouteLines])
 
   return (
     <div className="relative h-full w-full overflow-hidden rounded-lg border-2 border-[#3A3128] bg-[#14171A] shadow-md">
       <div ref={containerRef} className="h-full w-full" />
       <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-2 rounded bg-[#1E1B18]/85 px-2.5 py-1.5 text-[11px] font-medium text-[#F6F1E7] backdrop-blur-sm">
-        <span className="flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full bg-[#22C55E]" /> On Time
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full bg-[#EF4444]" /> At Risk
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full bg-[#F59E0B]" /> Silent
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full bg-[#38BDF8]" /> Delivered
-        </span>
+        {(Object.entries(STATUS_META) as [keyof typeof STATUS_META, (typeof STATUS_META)[keyof typeof STATUS_META]][]).map(
+          ([key, meta]) => (
+            <span key={key} className="flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: meta.color }} />
+              {meta.label}
+            </span>
+          )
+        )}
       </div>
     </div>
   )

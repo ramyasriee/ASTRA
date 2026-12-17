@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from typing import Any
 import uuid
 
 from sqlalchemy import select
@@ -21,6 +22,17 @@ from app.ws.manager import ConnectionManager
 
 class ShipmentNotFoundError(Exception):
     pass
+
+
+class InvalidEventPayloadError(Exception):
+    pass
+
+
+def _shipment_base_query():
+    return select(Shipment).options(
+        selectinload(Shipment.supplier),
+        selectinload(Shipment.order).selectinload(Order.promise),
+    )
 
 
 def _to_shipment_summary(shipment: Shipment) -> ShipmentSummary:
@@ -55,7 +67,7 @@ def compute_kpis(shipments: list[ShipmentSummary]) -> DashboardKPIs:
     at_risk = sum(1 for s in shipments if s.status == "at_risk")
     silent = sum(1 for s in shipments if s.status == "silent")
     delivered = sum(1 for s in shipments if s.status == "delivered")
-    pct = round(((on_time + delivered) / total) * 100.0, 1) if total > 0 else 100.0
+    pct = round(((on_time + delivered) / total) * 100.0, 1) if total > 0 else 0.0
     return DashboardKPIs(
         total_promises=total,
         on_time=on_time,
@@ -66,15 +78,14 @@ def compute_kpis(shipments: list[ShipmentSummary]) -> DashboardKPIs:
     )
 
 
+async def ensure_shipment_exists(session: AsyncSession, shipment_id: str) -> None:
+    row = (await session.execute(select(Shipment.id).where(Shipment.id == shipment_id))).scalar_one_or_none()
+    if row is None:
+        raise ShipmentNotFoundError(shipment_id)
+
+
 async def list_shipments_dashboard(session: AsyncSession) -> DashboardResponse:
-    stmt = (
-        select(Shipment)
-        .options(
-            selectinload(Shipment.supplier),
-            selectinload(Shipment.order).selectinload(Order.promise),
-        )
-        .order_by(Shipment.id)
-    )
+    stmt = _shipment_base_query().order_by(Shipment.id)
     result = await session.execute(stmt)
     shipments = [_to_shipment_summary(s) for s in result.scalars().all()]
     return DashboardResponse(
@@ -84,15 +95,20 @@ async def list_shipments_dashboard(session: AsyncSession) -> DashboardResponse:
     )
 
 
+async def build_state_sync_message(session: AsyncSession) -> dict[str, Any]:
+    dashboard = await list_shipments_dashboard(session)
+    return {
+        "type": "state_sync",
+        "simulated": True,
+        "dashboard": dashboard.model_dump(mode="json"),
+    }
+
+
 async def get_shipment_detail(session: AsyncSession, shipment_id: str) -> ShipmentDetailResponse:
     stmt = (
-        select(Shipment)
+        _shipment_base_query()
         .where(Shipment.id == shipment_id)
-        .options(
-            selectinload(Shipment.supplier),
-            selectinload(Shipment.order).selectinload(Order.promise),
-            selectinload(Shipment.events),
-        )
+        .options(selectinload(Shipment.events))
     )
     shipment = (await session.execute(stmt)).scalar_one_or_none()
     if shipment is None:
@@ -100,7 +116,7 @@ async def get_shipment_detail(session: AsyncSession, shipment_id: str) -> Shipme
 
     events = [
         EventOut(
-            event_id=ev.event_id,
+            event_id=str(ev.event_id),
             shipment_id=ev.shipment_id,
             type=ev.type,
             payload=ev.payload,
@@ -116,13 +132,26 @@ async def get_shipment_detail(session: AsyncSession, shipment_id: str) -> Shipme
     )
 
 
-def _parse_eta(raw_eta: object, fallback: datetime) -> datetime:
-    if isinstance(raw_eta, str):
+def _parse_eta(raw_eta: object) -> datetime:
+    if not isinstance(raw_eta, str):
+        raise InvalidEventPayloadError("payload.eta must be an ISO-8601 timestamp string")
+    try:
         parsed = datetime.fromisoformat(raw_eta.replace("Z", "+00:00"))
-        utc_parsed = ensure_utc(parsed)
-        if utc_parsed is not None:
-            return utc_parsed
-    return fallback
+    except ValueError as exc:
+        raise InvalidEventPayloadError(f"Invalid payload.eta timestamp: {raw_eta}") from exc
+    utc_parsed = ensure_utc(parsed)
+    if utc_parsed is None:
+        raise InvalidEventPayloadError("payload.eta cannot be empty")
+    return utc_parsed
+
+
+def _parse_coord(value: object, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise InvalidEventPayloadError(f"payload.{name} must be numeric")
+    try:
+        return float(value)
+    except ValueError as exc:
+        raise InvalidEventPayloadError(f"Invalid payload.{name}: {value}") from exc
 
 
 async def ingest_event(
@@ -142,17 +171,22 @@ async def ingest_event(
             shipment_id=event_in.shipment_id,
         )
 
-    stmt = (
-        select(Shipment)
-        .where(Shipment.id == event_in.shipment_id)
-        .options(
-            selectinload(Shipment.supplier),
-            selectinload(Shipment.order).selectinload(Order.promise),
-        )
-    )
+    stmt = _shipment_base_query().where(Shipment.id == event_in.shipment_id)
     shipment = (await session.execute(stmt)).scalar_one_or_none()
     if shipment is None:
         raise ShipmentNotFoundError(event_in.shipment_id)
+
+    payload = event_in.payload
+    parsed_lat: float | None = None
+    parsed_lng: float | None = None
+    parsed_eta: datetime | None = None
+    if "lat" in payload or "lng" in payload:
+        if "lat" not in payload or "lng" not in payload:
+            raise InvalidEventPayloadError("Both payload.lat and payload.lng must be provided together")
+        parsed_lat = _parse_coord(payload["lat"], "lat")
+        parsed_lng = _parse_coord(payload["lng"], "lng")
+    if "eta" in payload:
+        parsed_eta = _parse_eta(payload["eta"])
 
     occurred_at = ensure_utc(event_in.occurred_at)
     assert occurred_at is not None
@@ -163,7 +197,7 @@ async def ingest_event(
         event_id=event_id_str,
         shipment_id=shipment.id,
         type=event_in.type,
-        payload=event_in.payload,
+        payload=payload,
         occurred_at=occurred_at,
         received_at=utc_now(),
     )
@@ -181,6 +215,14 @@ async def ingest_event(
 
     if is_out_of_order:
         await session.commit()
+        if ws_manager is not None:
+            await ws_manager.broadcast_json(
+                {
+                    "type": "event_recorded",
+                    "simulated": True,
+                    "shipment_id": shipment.id,
+                }
+            )
         return EventIngestResult(
             status="out_of_order_ignored",
             applied=False,
@@ -192,12 +234,11 @@ async def ingest_event(
     assert promise is not None
 
     if shipment.status != "delivered" or event_in.type == "delivered":
-        payload = event_in.payload
-        if "lat" in payload and "lng" in payload:
-            shipment.last_lat = float(payload["lat"])
-            shipment.last_lng = float(payload["lng"])
-        if "eta" in payload:
-            shipment.eta = _parse_eta(payload["eta"], ensure_utc(shipment.eta))  # type: ignore[arg-type]
+        if parsed_lat is not None and parsed_lng is not None:
+            shipment.last_lat = parsed_lat
+            shipment.last_lng = parsed_lng
+        if parsed_eta is not None:
+            shipment.eta = parsed_eta
 
         shipment.last_event_at = occurred_at
 
@@ -223,6 +264,7 @@ async def ingest_event(
         await ws_manager.broadcast_json(
             {
                 "type": "shipment_updated",
+                "simulated": True,
                 "shipment": updated_summary.model_dump(mode="json"),
                 "kpis": dashboard.kpis.model_dump(mode="json"),
             }
@@ -245,14 +287,7 @@ async def check_silent_shipments(
     current_time = ensure_utc(now) or utc_now()
     cutoff = current_time - timedelta(seconds=threshold_seconds)
 
-    stmt = (
-        select(Shipment)
-        .where(Shipment.status.in_(["on_time", "at_risk"]))
-        .options(
-            selectinload(Shipment.supplier),
-            selectinload(Shipment.order).selectinload(Order.promise),
-        )
-    )
+    stmt = _shipment_base_query().where(Shipment.status.in_(["on_time", "at_risk"]))
     candidates = (await session.execute(stmt)).scalars().all()
     marked_ids: list[str] = []
 
@@ -277,12 +312,6 @@ async def check_silent_shipments(
     if marked_ids:
         await session.commit()
         if ws_manager is not None:
-            dashboard = await list_shipments_dashboard(session)
-            await ws_manager.broadcast_json(
-                {
-                    "type": "state_sync",
-                    "dashboard": dashboard.model_dump(mode="json"),
-                }
-            )
+            await ws_manager.broadcast_json(await build_state_sync_message(session))
 
     return marked_ids

@@ -175,6 +175,9 @@ class SimulatorRunner:
 
             if shipment.id in self._delayed_minutes:
                 eta = due_at + timedelta(minutes=self._delayed_minutes[shipment.id])
+            elif ensure_utc(shipment.eta) is not None and ensure_utc(shipment.eta) > due_at:
+                # Preserve externally-ingested delays (e.g., manual POST /api/events)
+                eta = ensure_utc(shipment.eta)  # type: ignore[assignment]
             else:
                 remaining_ratio = max(0.0, 1.0 - next_p)
                 eta = now + timedelta(minutes=max(2, round(60 * remaining_ratio)))
@@ -210,7 +213,7 @@ class SimulatorRunner:
                     raise
                 except Exception as exc:
                     logger.warning("Simulator tick error: %s", exc)
-                await asyncio.sleep(max(0.25, self._tick_seconds / max(self.speed, 0.2)))
+                await asyncio.sleep(self._tick_seconds)
 
     def stop(self) -> None:
         self._running = False

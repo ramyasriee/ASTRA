@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { ArrowRight, Clock, Package } from 'lucide-react'
-import type { ShipmentStatus, ShipmentSummary } from '../lib/types'
+import { formatUtcShort } from '../lib/format'
+import { STATUS_META } from '../lib/statusMeta'
+import type { ShipmentSummary } from '../lib/types'
 
 interface ShipmentListProps {
   shipments: ShipmentSummary[]
@@ -10,61 +12,24 @@ interface ShipmentListProps {
 
 type FilterMode = 'all' | 'alerts' | 'on_time' | 'delivered'
 
-function formatTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-}
-
-function StatusStamp({ status }: { status: ShipmentStatus }) {
-  if (status === 'at_risk') {
-    return (
-      <span className="stamp-alert rounded px-2 py-0.5 font-mono text-[10px]">
-        AT RISK
-      </span>
-    )
-  }
-  if (status === 'silent') {
-    return (
-      <span className="stamp-alert rounded px-2 py-0.5 font-mono text-[10px]">
-        SILENT
-      </span>
-    )
-  }
-  if (status === 'delivered') {
-    return (
-      <span className="rounded border border-sky-700 bg-sky-100 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-sky-900">
-        Delivered
-      </span>
-    )
-  }
-  return (
-    <span className="rounded border border-emerald-700 bg-emerald-100 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-emerald-900">
-      On Time
-    </span>
-  )
-}
-
 export function ShipmentList({ shipments, selectedId, onSelect }: ShipmentListProps) {
   const [filter, setFilter] = useState<FilterMode>('all')
 
-  const filtered = shipments.filter((s) => {
-    if (filter === 'alerts') return s.status === 'at_risk' || s.status === 'silent'
-    if (filter === 'on_time') return s.status === 'on_time'
-    if (filter === 'delivered') return s.status === 'delivered'
+  const filtered = shipments.filter((shipment) => {
+    if (filter === 'alerts') return STATUS_META[shipment.status].isAlert
+    if (filter === 'on_time') return shipment.status === 'on_time'
+    if (filter === 'delivered') return shipment.status === 'delivered'
     return true
   })
 
   // Surface alerts first so operators spot broken promises immediately
   const sorted = [...filtered].sort((a, b) => {
-    const rank: Record<ShipmentStatus, number> = {
-      silent: 0,
-      at_risk: 1,
-      on_time: 2,
-      delivered: 3,
-    }
-    return rank[a.status] - rank[b.status] || a.id.localeCompare(b.id)
+    return (
+      STATUS_META[a.status].sortRank - STATUS_META[b.status].sortRank || a.id.localeCompare(b.id)
+    )
   })
 
-  const alertCount = shipments.filter((s) => s.status === 'at_risk' || s.status === 'silent').length
+  const alertCount = shipments.filter((shipment) => STATUS_META[shipment.status].isAlert).length
 
   return (
     <section className="flex h-full flex-col overflow-hidden rounded-lg border-2 border-[#D4BC8B] bg-[#EFE5D1]">
@@ -105,13 +70,14 @@ export function ShipmentList({ shipments, selectedId, onSelect }: ShipmentListPr
       </div>
 
       <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
-        {sorted.map((s) => {
-          const isSelected = s.id === selectedId
+        {sorted.map((shipment) => {
+          const isSelected = shipment.id === selectedId
+          const meta = STATUS_META[shipment.status]
           return (
             <button
-              key={s.id}
+              key={shipment.id}
               type="button"
-              onClick={() => onSelect(s.id)}
+              onClick={() => onSelect(shipment.id)}
               className={`manila-card w-full cursor-pointer rounded p-3 text-left transition hover:-translate-y-0.5 ${
                 isSelected ? 'ring-2 ring-[#1E1B18]' : ''
               }`}
@@ -119,28 +85,36 @@ export function ShipmentList({ shipments, selectedId, onSelect }: ShipmentListPr
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs font-black text-[#1E1B18]">{s.id}</span>
-                    <span className="text-[11px] text-[#6E532C]">· {s.order_id}</span>
+                    <span className="font-mono text-xs font-black text-[#1E1B18]">
+                      {shipment.id}
+                    </span>
+                    <span className="text-[11px] text-[#6E532C]">· {shipment.order_id}</span>
                   </div>
-                  <div className="mt-0.5 text-sm font-bold text-[#1E1B18]">{s.customer}</div>
+                  <div className="mt-0.5 text-sm font-bold text-[#1E1B18]">
+                    {shipment.customer}
+                  </div>
                 </div>
-                <StatusStamp status={s.status} />
+                <span
+                  className={`${meta.pillClass} rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase`}
+                >
+                  {meta.label}
+                </span>
               </div>
 
               <div className="mt-2 flex items-center gap-1.5 text-xs font-medium text-[#4A3A22]">
-                <span>{s.origin}</span>
+                <span>{shipment.origin}</span>
                 <ArrowRight className="h-3 w-3 shrink-0" />
-                <span>{s.destination}</span>
+                <span>{shipment.destination}</span>
               </div>
 
               <div className="mt-2 flex items-center justify-between border-t border-[#DFC99B] pt-2 text-[11px] text-[#5C5248]">
                 <span className="flex items-center gap-1 truncate">
                   <Package className="h-3 w-3 shrink-0" />
-                  <span className="truncate">{s.product}</span>
+                  <span className="truncate">{shipment.product}</span>
                 </span>
                 <span className="ml-2 flex shrink-0 items-center gap-1 font-mono font-semibold">
                   <Clock className="h-3 w-3" />
-                  ETA {formatTime(s.eta)} / Due {formatTime(s.due_at)}
+                  ETA {formatUtcShort(shipment.eta)} / Due {formatUtcShort(shipment.due_at)}
                 </span>
               </div>
             </button>

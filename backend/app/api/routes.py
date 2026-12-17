@@ -9,12 +9,14 @@ from app.models.schemas import (
     SpeedUpdate,
 )
 from app.services.ingestion import (
+    InvalidEventPayloadError,
     ShipmentNotFoundError,
+    ensure_shipment_exists,
     get_shipment_detail,
     ingest_event,
     list_shipments_dashboard,
 )
-from app.services.seed import reset_demo_data
+from app.services.seed import reset_demo_and_broadcast
 
 router = APIRouter()
 
@@ -40,6 +42,8 @@ async def post_event(
         return await ingest_event(session, event_in, ws_manager=request.app.state.ws_manager)
     except ShipmentNotFoundError as exc:
         raise HTTPException(status_code=404, detail=f"Shipment {exc} not found") from exc
+    except InvalidEventPayloadError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/api/shipments", response_model=DashboardResponse)
@@ -77,11 +81,10 @@ async def chaos_silence(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
     try:
-        await get_shipment_detail(session, shipment_id)
+        await ensure_shipment_exists(session, shipment_id)
     except ShipmentNotFoundError as exc:
         raise HTTPException(status_code=404, detail=f"Shipment {shipment_id} not found") from exc
-    simulator = request.app.state.simulator
-    simulator.silence_shipment(shipment_id)
+    request.app.state.simulator.silence_shipment(shipment_id)
     return {
         "action": "silence",
         "shipment_id": shipment_id,
@@ -104,13 +107,12 @@ async def chaos_reset(
     request: Request,
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
-    request.app.state.simulator.reset()
-    await reset_demo_data(session)
-    dashboard = await list_shipments_dashboard(session)
-    await request.app.state.ws_manager.broadcast_json(
-        {"type": "state_sync", "dashboard": dashboard.model_dump(mode="json")}
+    total = await reset_demo_and_broadcast(
+        session,
+        simulator=request.app.state.simulator,
+        ws_manager=request.app.state.ws_manager,
     )
-    return {"action": "reset", "total_shipments": len(dashboard.shipments)}
+    return {"action": "reset", "total_shipments": total}
 
 
 @router.post("/api/simulator/speed")

@@ -392,3 +392,13 @@ async def reset_demo_data(session: AsyncSession) -> None:
     await session.execute(delete(Supplier))
     await session.commit()
     await _populate_seed_rows(session)
+
+
+async def reset_demo_and_broadcast(session: AsyncSession, simulator: object, ws_manager: object) -> int:
+    from app.services.ingestion import build_state_sync_message
+
+    simulator.reset()  # type: ignore[attr-defined]
+    await reset_demo_data(session)
+    sync_msg = await build_state_sync_message(session)
+    await ws_manager.broadcast_json(sync_msg)  # type: ignore[attr-defined]
+    return len(sync_msg["dashboard"]["shipments"])
