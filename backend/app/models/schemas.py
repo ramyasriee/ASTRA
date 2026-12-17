@@ -48,6 +48,9 @@ class ShipmentSummary(BaseModel):
     last_lat: float
     last_lng: float
     last_event_at: datetime | None
+    shipment_kind: str = "customer_delivery"
+    hub_id: str | None = None
+    sku_id: str | None = None
 
 
 class DashboardKPIs(BaseModel):
@@ -73,3 +76,194 @@ class ShipmentDetailResponse(BaseModel):
 
 class SpeedUpdate(BaseModel):
     speed: float = Field(..., ge=0.2, le=10.0)
+
+
+class HubOut(BaseModel):
+    id: str
+    name: str
+    region: str
+    lat: float
+    lng: float
+    worst_risk_tier: str = "healthy"
+    at_risk_skus: int = 0
+    total_on_hand: float = 0.0
+
+
+class SKUOut(BaseModel):
+    id: str
+    name: str
+    category: str
+    unit: str
+    unit_cost: float
+    pack_size: int
+    lead_time_hours: float
+
+
+class SupplierHealthOut(BaseModel):
+    supplier_id: str
+    name: str
+    location: str
+    lat: float
+    lng: float
+    outage_active: bool
+    effective_reliability: float
+    active_shipments: int
+    delayed_shipments: int
+
+
+class ForecastPoint(BaseModel):
+    hour_offset: int
+    label: str
+    p50_stock: float
+    p90_stock: float
+    safety_stock: float
+    reorder_point: float
+    inbound_arrival_units: float = 0.0
+
+
+class InventoryForecastOut(BaseModel):
+    hub_id: str
+    sku_id: str
+    hourly_burn_rate: float
+    effective_daily_burn: float
+    demand_volatility_daily: float
+    runway_hours: float
+    predicted_stockout_at: datetime | None
+    stockout_probability: float
+    projected_deficit_units: float
+    risk_tier: str
+    inbound_units: float
+    delayed_inbound_units: float
+    silent_inbound_units: float
+    linked_shipment_ids: list[str]
+    risk_drivers: list[str]
+    forecast_curve: list[ForecastPoint]
+
+
+class InventoryItemOut(BaseModel):
+    id: str
+    hub_id: str
+    hub_name: str
+    sku_id: str
+    sku_name: str
+    unit: str
+    unit_cost: float
+    on_hand: float
+    reserved: float
+    available: float
+    safety_stock: float
+    reorder_point: float
+    daily_burn_baseline: float
+    demand_multiplier: float
+    updated_at: datetime
+    forecast: InventoryForecastOut
+
+
+class InventoryKPIs(BaseModel):
+    total_skus_tracked: int
+    healthy_count: int
+    watch_count: int
+    critical_count: int
+    stocked_out_count: int
+    pending_restocks: int
+    auto_dispatched_count: int
+    total_at_risk_value: float
+
+
+class SourcingOptionOut(BaseModel):
+    source_type: str
+    source_id: str
+    source_name: str
+    estimated_cost: float
+    estimated_eta_minutes: int
+    reliability_score: float
+    score: float
+    note: str
+
+
+class RestockRecommendationOut(BaseModel):
+    id: str
+    hub_id: str
+    hub_name: str
+    sku_id: str
+    sku_name: str
+    source_type: str
+    source_id: str
+    source_name: str
+    recommended_qty: int
+    estimated_cost: float
+    estimated_eta_minutes: int
+    confidence_score: float
+    stockout_probability: float
+    urgency: str
+    status: str
+    rationale: str
+    alternatives: list[SourcingOptionOut]
+    dispatched_shipment_id: str | None = None
+    created_at: datetime
+    resolved_at: datetime | None = None
+
+
+class AgentStepOut(BaseModel):
+    phase: str
+    tool: str
+    detail: str
+
+
+class AgentRunOut(BaseModel):
+    id: str
+    trigger: str
+    summary: str
+    llm_used: bool
+    steps: list[AgentStepOut]
+    recommendations_created: int
+    auto_dispatched_count: int
+    created_at: datetime
+
+
+class AutopilotConfigOut(BaseModel):
+    autopilot_enabled: bool
+    autopilot_max_cost: float
+    autopilot_min_probability: float
+    llm_provider_configured: str | None = None
+
+
+class InventoryDashboardResponse(BaseModel):
+    simulated: bool = True
+    kpis: InventoryKPIs
+    hubs: list[HubOut]
+    skus: list[SKUOut]
+    suppliers: list[SupplierHealthOut]
+    items: list[InventoryItemOut]
+    recommendations: list[RestockRecommendationOut]
+    agent_runs: list[AgentRunOut]
+    autopilot: AutopilotConfigOut
+
+
+class RestockApproveRequest(BaseModel):
+    quantity: int | None = Field(default=None, ge=1, le=50000)
+    source_id: str | None = None
+
+
+class AutopilotUpdate(BaseModel):
+    autopilot_enabled: bool
+    autopilot_max_cost: float | None = Field(default=None, ge=500.0, le=500000.0)
+
+
+class DemandSurgeRequest(BaseModel):
+    hub_id: str
+    sku_id: str
+    multiplier: float | None = Field(default=None, ge=1.0, le=10.0)
+
+
+class AskAgentRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=600)
+
+
+class AskAgentResponse(BaseModel):
+    question: str
+    answer: str
+    llm_used: bool
+    provider: str | None = None
+    referenced_hubs: list[str]
+    referenced_shipments: list[str]

@@ -21,6 +21,15 @@ class Settings(BaseSettings):
     simulator_enabled: bool = True
     simulator_speed: float = 1.0
     simulator_tick_seconds: float = 1.5
+    inventory_hours_per_tick: float = 0.25
+    forecast_horizon_hours: int = 48
+    autopilot_enabled: bool = False
+    autopilot_max_cost: float = 15000.0
+    autopilot_min_probability: float = 0.70
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-2.5-flash"
+    openai_api_key: str | None = None
+    openai_model: str = "gpt-4o-mini"
 
     @property
     def resolved_simulator_base_url(self) -> str:

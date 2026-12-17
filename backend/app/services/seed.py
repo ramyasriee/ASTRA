@@ -1,10 +1,27 @@
 from datetime import timedelta
+import math
 import uuid
 
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.tables import Event, Order, Promise, Shipment, Supplier, utc_now
+from app.models.tables import (
+    AgentControlState,
+    AgentRun,
+    DemandHistory,
+    Event,
+    Hub,
+    InventoryItem,
+    Order,
+    Promise,
+    RestockRecommendation,
+    SKU,
+    Shipment,
+    ShipmentInventoryLink,
+    Supplier,
+    SupplierStatus,
+    utc_now,
+)
 
 SUPPLIERS = [
     {"id": "SUP-01", "name": "Peenya Paper & Pulp Hub", "location": "Peenya, Bengaluru"},
@@ -12,6 +29,71 @@ SUPPLIERS = [
     {"id": "SUP-03", "name": "Bommasandra Fine Bond Co.", "location": "Bommasandra, Bengaluru"},
     {"id": "SUP-04", "name": "Tumakuru Packaging Depot", "location": "Tumakuru, Karnataka"},
     {"id": "SUP-05", "name": "Devanahalli Logistics Paper", "location": "Devanahalli, Bengaluru"},
+]
+
+SUPPLIER_GEO = {
+    "SUP-01": {"lat": 13.0285, "lng": 77.5197, "base_reliability": 0.96},
+    "SUP-02": {"lat": 12.2958, "lng": 76.6394, "base_reliability": 0.94},
+    "SUP-03": {"lat": 12.8170, "lng": 77.6904, "base_reliability": 0.98},
+    "SUP-04": {"lat": 13.3379, "lng": 77.1173, "base_reliability": 0.93},
+    "SUP-05": {"lat": 13.2473, "lng": 77.7130, "base_reliability": 0.97},
+}
+
+HUBS = [
+    {"id": "HUB-ECITY", "name": "Electronic City South Hub", "region": "Bengaluru South", "lat": 12.8452, "lng": 77.6602},
+    {"id": "HUB-WHITEFIELD", "name": "Whitefield East Tech Hub", "region": "Bengaluru East", "lat": 12.9698, "lng": 77.7500},
+    {"id": "HUB-CENTRAL", "name": "MG Road & Majestic Central Hub", "region": "Bengaluru Central", "lat": 12.9756, "lng": 77.6066},
+    {"id": "HUB-NORTH", "name": "Hebbal & Yelahanka North Hub", "region": "Bengaluru North", "lat": 13.0354, "lng": 77.5988},
+    {"id": "HUB-WEST", "name": "Bidadi & Mysuru Road West Hub", "region": "Karnataka West", "lat": 12.7965, "lng": 77.3824},
+]
+
+SKUS = [
+    {"id": "SKU-COPY-20", "name": "20lb Copy Paper (Standard)", "category": "Standard Paper", "unit": "cases", "unit_cost": 48.0, "pack_size": 20, "lead_time_hours": 3.0},
+    {"id": "SKU-BOND-A4", "name": "Legal & Archival Bond", "category": "Business Bond", "unit": "reams", "unit_cost": 52.0, "pack_size": 25, "lead_time_hours": 3.5},
+    {"id": "SKU-CARD-300", "name": "Cardstock 300gsm & Satin", "category": "Specialty Print", "unit": "packs", "unit_cost": 65.0, "pack_size": 15, "lead_time_hours": 4.0},
+    {"id": "SKU-GLOSS-BRO", "name": "Coated Gloss & Laser Stock", "category": "Presentation", "unit": "reams", "unit_cost": 60.0, "pack_size": 20, "lead_time_hours": 3.5},
+    {"id": "SKU-CREAM-100", "name": "100lb Book & Newsprint Rolls", "category": "Publishing", "unit": "rolls", "unit_cost": 55.0, "pack_size": 25, "lead_time_hours": 4.5},
+    {"id": "SKU-LABEL-THM", "name": "Thermal Labels & Carbonless", "category": "Fulfillment", "unit": "boxes", "unit_cost": 34.0, "pack_size": 30, "lead_time_hours": 2.5},
+]
+
+SHIPMENT_INVENTORY_MAP: dict[str, tuple[str, str]] = {
+    "SHP-101": ("HUB-ECITY", "SKU-COPY-20"),
+    "SHP-102": ("HUB-WHITEFIELD", "SKU-BOND-A4"),
+    "SHP-103": ("HUB-CENTRAL", "SKU-CARD-300"),
+    "SHP-104": ("HUB-NORTH", "SKU-GLOSS-BRO"),
+    "SHP-105": ("HUB-NORTH", "SKU-COPY-20"),
+    "SHP-106": ("HUB-CENTRAL", "SKU-BOND-A4"),
+    "SHP-107": ("HUB-WEST", "SKU-BOND-A4"),
+    "SHP-108": ("HUB-WEST", "SKU-BOND-A4"),
+    "SHP-109": ("HUB-WHITEFIELD", "SKU-CREAM-100"),
+    "SHP-110": ("HUB-CENTRAL", "SKU-GLOSS-BRO"),
+    "SHP-111": ("HUB-NORTH", "SKU-CREAM-100"),
+    "SHP-112": ("HUB-ECITY", "SKU-LABEL-THM"),
+    "SHP-113": ("HUB-NORTH", "SKU-COPY-20"),
+    "SHP-114": ("HUB-WHITEFIELD", "SKU-CARD-300"),
+    "SHP-115": ("HUB-WEST", "SKU-LABEL-THM"),
+}
+
+SEED_INVENTORY: list[dict[str, float | str]] = [
+    # Tight hubs reliant on CP1 inbound trucks (flip Critical quickly on delay/silence)
+    {"hub_id": "HUB-ECITY", "sku_id": "SKU-COPY-20", "on_hand": 105.0, "reserved": 25.0, "daily_burn": 120.0},
+    {"hub_id": "HUB-WHITEFIELD", "sku_id": "SKU-BOND-A4", "on_hand": 165.0, "reserved": 30.0, "daily_burn": 135.0},
+    {"hub_id": "HUB-CENTRAL", "sku_id": "SKU-CARD-300", "on_hand": 75.0, "reserved": 15.0, "daily_burn": 92.0},
+    {"hub_id": "HUB-NORTH", "sku_id": "SKU-GLOSS-BRO", "on_hand": 240.0, "reserved": 30.0, "daily_burn": 115.0},
+    # Balanced & active inbound hubs
+    {"hub_id": "HUB-NORTH", "sku_id": "SKU-COPY-20", "on_hand": 420.0, "reserved": 40.0, "daily_burn": 110.0},
+    {"hub_id": "HUB-CENTRAL", "sku_id": "SKU-BOND-A4", "on_hand": 360.0, "reserved": 25.0, "daily_burn": 95.0},
+    {"hub_id": "HUB-WEST", "sku_id": "SKU-BOND-A4", "on_hand": 460.0, "reserved": 40.0, "daily_burn": 105.0},
+    {"hub_id": "HUB-WHITEFIELD", "sku_id": "SKU-CREAM-100", "on_hand": 310.0, "reserved": 35.0, "daily_burn": 108.0},
+    {"hub_id": "HUB-CENTRAL", "sku_id": "SKU-GLOSS-BRO", "on_hand": 340.0, "reserved": 20.0, "daily_burn": 90.0},
+    {"hub_id": "HUB-NORTH", "sku_id": "SKU-CREAM-100", "on_hand": 390.0, "reserved": 25.0, "daily_burn": 100.0},
+    {"hub_id": "HUB-ECITY", "sku_id": "SKU-LABEL-THM", "on_hand": 320.0, "reserved": 45.0, "daily_burn": 140.0},
+    {"hub_id": "HUB-WHITEFIELD", "sku_id": "SKU-CARD-300", "on_hand": 330.0, "reserved": 20.0, "daily_burn": 82.0},
+    {"hub_id": "HUB-WEST", "sku_id": "SKU-LABEL-THM", "on_hand": 290.0, "reserved": 20.0, "daily_burn": 88.0},
+    # Surplus peer hubs enabling fast inter-hub lateral transfers
+    {"hub_id": "HUB-CENTRAL", "sku_id": "SKU-COPY-20", "on_hand": 540.0, "reserved": 20.0, "daily_burn": 85.0},
+    {"hub_id": "HUB-WHITEFIELD", "sku_id": "SKU-GLOSS-BRO", "on_hand": 480.0, "reserved": 20.0, "daily_burn": 75.0},
+    {"hub_id": "HUB-ECITY", "sku_id": "SKU-CREAM-100", "on_hand": 410.0, "reserved": 15.0, "daily_burn": 70.0},
 ]
 
 SEED_SHIPMENTS = [
@@ -318,6 +400,96 @@ SEED_SHIPMENTS = [
 ]
 
 
+async def _populate_cp2_seed_rows(session: AsyncSession, now=None) -> None:
+    """Seed CP2 hubs, canonical SKUs, inventory posture, 30-day history, and shipment links."""
+    now = now or utc_now()
+    sku_by_id = {sku["id"]: sku for sku in SKUS}
+
+    for sup in SUPPLIERS:
+        geo = SUPPLIER_GEO[sup["id"]]
+        session.add(
+            SupplierStatus(
+                supplier_id=sup["id"],
+                lat=geo["lat"],
+                lng=geo["lng"],
+                base_reliability=geo["base_reliability"],
+                outage_active=False,
+                updated_at=now,
+            )
+        )
+
+    for hub in HUBS:
+        session.add(Hub(**hub))
+
+    for sku in SKUS:
+        session.add(SKU(**sku))
+
+    await session.flush()
+
+    session.add(
+        AgentControlState(
+            id="default",
+            autopilot_enabled=False,
+            autopilot_max_cost=15000.0,
+            autopilot_min_probability=0.70,
+            updated_at=now,
+        )
+    )
+
+    for idx, inv in enumerate(SEED_INVENTORY):
+        hub_id = str(inv["hub_id"])
+        sku_id = str(inv["sku_id"])
+        daily_burn = float(inv["daily_burn"])
+        lead_days = float(sku_by_id[sku_id]["lead_time_hours"]) / 24.0
+        safety_stock = round(daily_burn * max(0.35, lead_days * 1.4), 1)
+        reorder_point = round(safety_stock + daily_burn * (lead_days + 0.5), 1)
+
+        session.add(
+            InventoryItem(
+                id=f"{hub_id}:{sku_id}",
+                hub_id=hub_id,
+                sku_id=sku_id,
+                on_hand=float(inv["on_hand"]),
+                reserved=float(inv["reserved"]),
+                safety_stock=safety_stock,
+                reorder_point=reorder_point,
+                daily_burn_baseline=daily_burn,
+                demand_multiplier=1.0,
+                updated_at=now,
+            )
+        )
+
+        # Deterministic 30-day seasonal history (weekday surge + gentle upward trend)
+        for day_idx in range(30):
+            weekday_factor = 1.12 if (day_idx % 7) in (1, 2, 3, 4) else 0.84
+            trend_factor = 0.94 + (day_idx / 29.0) * 0.12
+            wave = 1.0 + 0.08 * math.sin((day_idx + idx) * 0.7)
+            units = round(daily_burn * weekday_factor * trend_factor * wave, 2)
+            session.add(
+                DemandHistory(
+                    hub_id=hub_id,
+                    sku_id=sku_id,
+                    day_index=day_idx,
+                    recorded_date=now - timedelta(days=30 - day_idx),
+                    units_consumed=units,
+                )
+            )
+
+    for item in SEED_SHIPMENTS:
+        hub_id, sku_id = SHIPMENT_INVENTORY_MAP[item["id"]]
+        session.add(
+            ShipmentInventoryLink(
+                shipment_id=item["id"],
+                hub_id=hub_id,
+                sku_id=sku_id,
+                source_hub_id=None,
+                shipment_kind="customer_delivery",
+                quantity=float(item["quantity"]),
+                credited=False,
+            )
+        )
+
+
 async def _populate_seed_rows(session: AsyncSession) -> None:
     now = utc_now()
 
@@ -373,24 +545,45 @@ async def _populate_seed_rows(session: AsyncSession) -> None:
             )
         )
 
+    await session.flush()
+    await _populate_cp2_seed_rows(session, now=now)
     await session.commit()
 
 
 async def seed_if_empty(session: AsyncSession) -> bool:
-    count = (await session.execute(select(func.count()).select_from(Shipment))).scalar_one()
-    if count > 0:
-        return False
-    await _populate_seed_rows(session)
-    return True
+    shipment_count = (await session.execute(select(func.count()).select_from(Shipment))).scalar_one()
+    if shipment_count == 0:
+        await _populate_seed_rows(session)
+        return True
+
+    hub_count = (await session.execute(select(func.count()).select_from(Hub))).scalar_one()
+    if hub_count == 0:
+        await _populate_cp2_seed_rows(session)
+        await session.commit()
+        return True
+    return False
 
 
 async def reset_demo_data(session: AsyncSession) -> None:
     bind = session.get_bind()
     if bind is not None and bind.dialect.name == "postgresql":
         await session.execute(
-            text("TRUNCATE TABLE events, shipments, promises, orders, suppliers RESTART IDENTITY CASCADE")
+            text(
+                "TRUNCATE TABLE agent_runs, restock_recommendations, shipment_inventory_links, "
+                "demand_history, inventory_items, skus, hubs, supplier_statuses, agent_control_state, "
+                "events, shipments, promises, orders, suppliers RESTART IDENTITY CASCADE"
+            )
         )
     else:
+        await session.execute(delete(AgentRun))
+        await session.execute(delete(RestockRecommendation))
+        await session.execute(delete(ShipmentInventoryLink))
+        await session.execute(delete(DemandHistory))
+        await session.execute(delete(InventoryItem))
+        await session.execute(delete(SKU))
+        await session.execute(delete(Hub))
+        await session.execute(delete(SupplierStatus))
+        await session.execute(delete(AgentControlState))
         await session.execute(delete(Event))
         await session.execute(delete(Shipment))
         await session.execute(delete(Promise))
