@@ -46,7 +46,7 @@ describe('DashboardPage delivery workspace', () => {
     MockWebSocket.instances = []
     ;(globalThis as unknown as { __mapFlyToCalls?: unknown[] }).__mapFlyToCalls = []
     vi.stubGlobal('WebSocket', MockWebSocket)
-    window.matchMedia = vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({ matches: query === '(min-width: 1280px)', addEventListener: vi.fn(), removeEventListener: vi.fn() }))
     fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.endsWith('/api/shipments')) return new Response(JSON.stringify(INITIAL_DASHBOARD), { status: 200 })

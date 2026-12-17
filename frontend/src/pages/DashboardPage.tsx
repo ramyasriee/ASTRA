@@ -327,8 +327,9 @@ export function DashboardPage() {
   }
 
   const wideScreen = useMediaQuery('(min-width: 1280px)')
+  const narrowScreen = useMediaQuery('(max-width: 1279px)')
   const detailId = detailsOpen ? selectedId : null
-  const visibleDetailId = wideScreen ? (detailId ?? focusedId) : detailId
+  const visibleDetailId = narrowScreen ? detailId : wideScreen ? (detailId ?? focusedId) : null
   const liveSelectedShipment = shipments.find((shipment) => shipment.id === visibleDetailId)
   const linkedInventoryItem = liveSelectedShipment?.hub_id && liveSelectedShipment.sku_id
     ? inventory?.items.find((item) => item.hub_id === liveSelectedShipment.hub_id && item.sku_id === liveSelectedShipment.sku_id)
