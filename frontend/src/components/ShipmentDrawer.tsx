@@ -145,6 +145,13 @@ export function ShipmentDrawer({
               {shipment.last_lat.toFixed(4)}, {shipment.last_lng.toFixed(4)}
               {shipment.gps_accuracy_m != null && <span className="ml-2">±{Math.round(shipment.gps_accuracy_m)}m GPS</span>}
             </div>
+            {shipment.route_provider && (
+              <div className="font-mono text-[10px] text-[#5C5248]">
+                {shipment.route_provider === 'osrm_road_estimate'
+                  ? `OSRM ROAD ESTIMATE · ${shipment.route_distance_km?.toFixed(1) ?? '?'} km · NO LIVE TRAFFIC`
+                  : 'STRAIGHT-LINE ETA FALLBACK'}
+              </div>
+            )}
             {shipment.status !== 'delivered' && (
               <div className="rounded border border-cyan-800 bg-cyan-100 p-2">
                 <div className="font-mono text-[10px] font-black uppercase text-cyan-950">Phone driver link</div>

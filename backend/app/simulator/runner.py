@@ -300,7 +300,12 @@ class SimulatorRunner:
         if sim_hours <= 0:
             return
         async with self._session_factory() as session:
-            items = (await session.execute(select(InventoryItem))).scalars().all()
+            from app.services.hubs import active_hub_ids
+
+            active_ids = await active_hub_ids(session)
+            items = (
+                await session.execute(select(InventoryItem).where(InventoryItem.hub_id.in_(active_ids)))
+            ).scalars().all() if active_ids else []
             if not items:
                 return
             now = utc_now()

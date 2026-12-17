@@ -15,7 +15,8 @@ Paper shipments go dark, suppliers stall, and customer demand surges. PaperTrail
 - **Append-only `events` table** (`UUID` unique, `JSONB` on Postgres / `JSON` on SQLite) as the single source of truth; `shipments` and `promises` hold projected current state.
 - **Idempotent & monotonic ingestion:** Duplicate `event_id`s are safely ignored (`duplicate`); late out-of-order events (`occurred_at < last_event_at`) are stored for auditability without regressing state (`out_of_order_ignored`); delivered shipments ignore invalid mutations (`ignored_delivered`) and credit linked hub inventory exactly once.
 - **Timer-based silence detection & truck recovery:** Background asyncio sweep marks active shipments `silent` if no ping arrives within `SILENCE_THRESHOLD_SECONDS` (`15s` default), immediately triggers shortage re-evaluation, and supports live recovery via **Resume Truck**.
-- **Closed-loop Regional Hubs & Canonical SKUs:** 5 Bengaluru/Karnataka regional hubs (`HUB-ECITY`, `HUB-WHITEFIELD`, `HUB-CENTRAL`, `HUB-NORTH`, `HUB-WEST`) and 6 canonical paper SKUs (`16` hub-SKU lanes) mapped onto all 15 CP1 routes (`SHP-101`–`SHP-115`), with 30-day seasonal demand histories and live simulated burn ticks.
+- **Closed-loop Regional Hubs & Canonical SKUs:** 5 seeded Bengaluru/Karnataka regional hubs plus operator-managed custom hubs, with 6 canonical paper SKUs and 16 seeded hub-SKU lanes. **Manage Hubs** adds/edits hubs with an initial inventory lane, cold-start demand estimates, deactivation/reactivation, and guarded deletion of unused custom hubs. Inactive hubs stop simulator burn, forecasts, and new operations without losing historical references.
+- **OSRM road routes with explicit fallback:** New shipments and phone connections request road geometry and estimated driving duration once, cached for an hour. Live GPS projects onto that geometry offline to calculate remaining road distance. Off-route phones and routing failures are explicitly labeled as straight-line estimates; there is no live traffic feed.
 - **Data Science Shortage Predictor (`NumPy`):** Holt double exponential smoothing + variance-based dynamic safety stock ($z \cdot \sigma \cdot \sqrt{L}$) blended with risk-weighted CP1 inbound ETAs (`on_time=1.0`, `at_risk=0.65`, `silent=0.25 + 12h penalty`) producing `P50`/`P90` depletion curves, runway hours, and `stockout_probability`.
 - **Hybrid Autonomous Restock Agent (`Observe → Predict → Optimize → Act`):** Evaluates supplier reorders (`SUP-01`–`SUP-05`, penalized by delays/outages) vs. surplus peer-hub transfers, logs structured tool-use traces, supports **Approve & Dispatch** (spawning live `SHP-2xx` trucks onto the map) plus an **Autopilot** guardrail toggle, and optionally enriches rationales / **"Ask Ops Agent"** briefings via `GEMINI_API_KEY` or `OPENAI_API_KEY` with zero-key deterministic fallback.
 - **Two-Mode Control Room UI:** Cream paper + manila-folder UI pairing **Dispatch & Map** (MapLibre GL with truck & hub health pins, Chaos Controls) with **Inventory & Agent** (Hub × SKU risk matrix, SVG `P50`/`P90` forecast chart, Restock Queue, Agent traces, and Ask Ops Agent).
@@ -31,7 +32,8 @@ flowchart LR
     Phone["Phone Browser<br/>/driver/SHIPMENT-ID"] -->|Real GPS every 5s| Live["Live Telemetry<br/>/api/live/ID/connect,ping,deliver"]
     Live --> Ing
     API --> Ing["Ingestion & Silence Monitor<br/>(ingestion.py)"]
-    Ing --> DB[("SQLite / Supabase Postgres<br/>CP1: suppliers, orders, promises, shipments, events<br/>CP2: hubs, skus, inventory_items, demand_history,<br/>shipment_inventory_links, restock_recommendations, agent_runs<br/>Live: live_tracking")]
+    OSRM["OSRM Public Demo<br/>(road geometry + duration)"] -->|Route planned once, cached| Live
+    Ing --> DB[("SQLite / Supabase Postgres<br/>CP1: suppliers, orders, promises, shipments, events<br/>CP2: hubs, skus, inventory_items, demand_history,<br/>shipment_inventory_links, restock_recommendations, agent_runs<br/>Additive: live_tracking, shipment_route_plans, hub_states")]
     DB --> Pred["NumPy Shortage Predictor<br/>(Holt smoothing + P50/P90 + inbound risk)"]
     Pred --> Agent["Hybrid Restock Agent<br/>(Suppliers vs Hub Transfers + Optional LLM)"]
     Agent -->|Approve / Autopilot| Sim
@@ -57,6 +59,8 @@ flowchart LR
 │   │   ├── models/schemas.py        # Pydantic contracts for shipments, forecasts & agent
 │   │   ├── services/ingestion.py    # Idempotent ingestion, inventory crediting, silence timer
 │   │   ├── services/live_tracking.py# Shipment creation, phone ownership, real GPS ETA
+│   │   ├── services/routing.py     # OSRM client, cache, fallback & route projection
+│   │   ├── services/hubs.py        # Safe custom hub lifecycle & history guards
 │   │   ├── services/predictor.py    # NumPy Holt demand forecasting & P50/P90 curves
 │   │   ├── services/restock_agent.py# Observe->Predict->Optimize->Act & live dispatch
 │   │   ├── services/llm_advisor.py  # Optional Gemini/OpenAI advisor with deterministic fallback
@@ -70,7 +74,9 @@ flowchart LR
 │   │   ├── test_vertical_slice.py
 │   │   ├── test_cp1_acceptance.py
 │   │   ├── test_cp2_inventory_predictor.py
-│   │   └── test_live_tracking.py    # Real phone, creation, ETA, release & reset
+│   │   ├── test_live_tracking.py    # Real phone, creation, ETA, release & reset
+│   │   ├── test_routing.py          # Mocked OSRM, fallback & route projection
+│   │   └── test_hubs.py             # Lifecycle, cold start, reset & delete guards
 │   ├── pytest.ini
 │   └── requirements.txt
 ├── frontend/
@@ -117,7 +123,11 @@ cp .env.example .env
 | `SIMULATOR_ENABLED` | `true` | Enables/disables the in-process simulator (silence timer stays active) |
 | `SIMULATOR_SPEED` | `1.0` | Simulator route & burn speed multiplier (`0.2`–`10.0`) |
 | `SIMULATOR_TICK_SECONDS` | `1.5` | Seconds between simulator ping ticks |
-| `LIVE_DEFAULT_SPEED_KMH` | `20` | Server-side straight-line ETA speed for real phone telemetry; stationary time adds delay |
+| `LIVE_DEFAULT_SPEED_KMH` | `20` | Straight-line/off-route fallback ETA speed; stationary time adds delay |
+| `ROUTING_PROVIDER` | `osrm` | `osrm` for road routes, `straight` to force offline fallback |
+| `OSRM_BASE_URL` | `https://router.project-osrm.org` | OSRM server used for route geometry and estimated driving duration |
+| `ROUTING_TIMEOUT_SECONDS` | `4` | OSRM request timeout before using straight-line fallback |
+| `ROUTING_MIN_INTERVAL_SECONDS` | `1` | Minimum interval between public OSRM requests; successful plans cache for 1 hour |
 | `INVENTORY_HOURS_PER_TICK` | `0.25` | Simulated inventory burn hours advanced per simulator tick |
 | `FORECAST_HORIZON_HOURS` | `48` | Lookahead horizon (hours) for P50/P90 shortage forecasting |
 | `AUTOPILOT_ENABLED` | `false` | Initial Autopilot policy state for critical restocks |
@@ -181,16 +191,20 @@ npm run build
 
 ## Real Phone GPS Demo
 
-This branch adds a real telemetry path without replacing the existing demo simulator. **Coordinates, timestamps, accuracy, and stationary time come from the phone; ETA is a server-side straight-line estimate at `LIVE_DEFAULT_SPEED_KMH`, not road traffic.** Unassigned shipments continue using the simulator and are labeled `DEMO SIM`.
+This branch adds real phone telemetry without replacing the existing demo simulator. **Coordinates, timestamps, accuracy, and stationary time come from the phone.** OSRM supplies road geometry and estimated driving duration when a shipment is created or a phone connects. The planned road route is cached; subsequent GPS fixes are projected onto it offline. If the phone is off-route or OSRM fails, the event explicitly reports a straight-line estimate. This is **not live traffic** and does not automatically reroute on every GPS ping. Unassigned shipments continue using the simulator and are labeled `DEMO SIM`.
 
 1. Open the control room and click **New Shipment**.
 2. Choose a customer, supplier origin, stocked destination hub/SKU, quantity, coordinates, and promised time. The API creates the existing `Order → Promise → Shipment → ShipmentInventoryLink` records.
 3. Copy the returned `/driver/SHP-3xx` link to a phone. You can also open any existing shipment's drawer and use its driver link.
 4. On the phone, allow **precise location**, enter a device label, and tap **Start Live Delivery**. Keep the browser open and screen on.
-5. The dashboard shows `LIVE GPS`, real coordinates/accuracy, ETA, and the `driver_connected → gps_ping` event trail. The simulator no longer writes GPS for that shipment.
+5. The dashboard shows `LIVE GPS`, real coordinates/accuracy, ETA, and the `driver_connected → gps_ping` event trail. Road routes are solid lines; fallback routes are dashed. The simulator no longer writes GPS for that shipment.
 6. Stop moving: after 20m movement threshold, stationary seconds accumulate and move ETA later. If ETA passes the unchanged promised time, status becomes `AT RISK` and CP2 risk/restock logic runs normally. Stopping GPS triggers the existing silence timer.
 7. Tap **Confirm Delivered & Credit Stock** to record delivery and credit the linked hub exactly once. The drawer shows the proof timeline.
-8. If needed, use **Release phone & resume simulation** in the shipment drawer. **Reset Demo** deletes operator-created shipments and phone claims and restores the 15 seeded shipments.
+8. If needed, use **Release phone & resume simulation** in the shipment drawer. **Reset Demo** deletes operator-created shipments and phone claims, restores the 15 seeded shipments, and preserves custom hubs, their inventory, and their demand history. Seeded hubs return to their active baseline.
+
+### Hub Management
+
+Click **Manage Hubs** to add a hub with name, region, coordinates, and an initial SKU inventory lane. Forecasts for new hubs are labeled `COLD START` and use the configured demand baseline; no historical demand is fabricated. You can edit hub details or deactivate/reactivate it. Inactive hubs stop simulated burn, live forecasts, new shipments, demand surges, and new restocks while retaining their history. Permanent deletion is restricted to unused custom hubs after deactivation and explicit confirmation; referenced or seeded hubs must be deactivated instead.
 
 For local phone testing, run the backend with `--host 0.0.0.0`, set `VITE_API_URL=http://<your-computer-LAN-IP>:8000`, add `http://<your-computer-LAN-IP>:5173` to `CORS_ORIGINS`, and open `http://<your-computer-LAN-IP>:5173/driver/SHP-101` on the same Wi-Fi. Production HTTPS is recommended because mobile browsers restrict precise geolocation on insecure origins.
 
@@ -203,7 +217,7 @@ For local phone testing, run the backend with `--host 0.0.0.0`, set `VITE_API_UR
 3. **Approve & Dispatch Closed Loop:** Switch to **Inventory & Agent**, inspect the 48h SVG depletion curve, and click **Approve & Dispatch** on the `RST-*` recommendation. A live `SHP-201` (`Restock` or `Transfer`) truck immediately spawns on the MapLibre map and drives to `HUB-ECITY`, crediting stock upon delivery.
 4. **Silence, Recovery, Demand Surge & Supplier Outage:** Click **Silence Truck** (wait `15s` for `SILENT`), then **Resume Truck** to restore telemetry; toggle **Surge 3x** or click a supplier badge (`SUP-01`) to simulate a mill outage and watch the Hybrid Restock Agent reroute via alternate suppliers or lateral hub transfers.
 5. **Autopilot & Ask Ops Agent:** Toggle **Autopilot Guardrail** (capped by Max Spend) for hands-free critical dispatching, or ask *"What if Mysuru mill goes offline?"* in **Ask Ops Agent**.
-6. **Reset Demo:** Click **Reset Demo** to atomically reset all CP1 shipments (`15` on-time, `100.0%`) and CP2 inventory, forecasts, supplier outages, and restock queues.
+6. **Reset Demo:** Click **Reset Demo**, review the confirmation, and reset CP1 shipments (`15` on-time, `100.0%`), seeded CP2 inventory, forecasts, supplier outages, and restock queues. Custom hubs and their inventory/demand history are preserved.
 
 ---
 
@@ -215,11 +229,14 @@ For local phone testing, run the backend with `--host 0.0.0.0`, set `VITE_API_UR
 - `GET /api/shipments` — All active & seeded shipments (`shipment_kind`, `hub_id`, `sku_id`, `telemetry_source`) + KPIs
 - `POST /api/shipments` — Create an operator order/promise/shipment with destination inventory link (`201`, `422` invalid hub/SKU/supplier)
 - `POST /api/live/{id}/connect` — Attach a phone to a shipment and ingest its first real GPS fix
-- `POST /api/live/{id}/ping` — Ingest real coordinates/accuracy, compute straight-line ETA including stationary time, broadcast CP1/CP2 updates
+- `POST /api/live/{id}/ping` — Ingest real coordinates/accuracy, compute remaining road ETA or explicit straight-line fallback/off-route estimate including stationary time
 - `POST /api/live/{id}/deliver` — Confirm phone delivery through the existing single-credit inventory flow
 - `POST /api/live/{id}/release` — Release phone ownership and allow simulator recovery
 - `GET /api/shipments/{id}` — Shipment details + chronological append-only `events` timeline
-- `GET /api/inventory` — Full CP2 dashboard snapshot (hubs, SKUs, suppliers, inventory items with forecasts, restock recommendations, `AgentRun` traces, autopilot policy)
+- `GET /api/inventory` — Full CP2 dashboard snapshot (hubs with active/custom lifecycle, SKUs, suppliers, inventory items with forecasts, restock recommendations, `AgentRun` traces, autopilot policy)
+- `POST /api/hubs` — Create a custom hub with an initial inventory lane (`201`, `409` duplicate/invalid configuration)
+- `PATCH /api/hubs/{id}` — Edit name/region/coordinates or activate/deactivate a hub; deactivation pauses its operational forecasts and closes pending recommendations
+- `DELETE /api/hubs/{id}?cascade=true` — Permanently delete an unused, inactive custom hub after explicit confirmation (`409` for seeded/referenced hubs or missing confirmation)
 - `GET /api/inventory/{hub_id}/{sku_id}/forecast` — Hourly `P50`/`P90` depletion curve and drivers
 - `POST /api/restocks/run` — Run `Observe → Predict → Optimize → Act` cycle on demand
 - `POST /api/restocks/{rec_id}/approve` — Approve (with optional quantity/source override) & dispatch a live CP1 replenishment shipment
@@ -256,6 +273,6 @@ For local phone testing, run the backend with `--host 0.0.0.0`, set `VITE_API_UR
 ## Known Limitations
 - **Single-instance in-memory simulator & WS manager:** Designed for single-process deployment (per CP1 constraints); horizontal multi-worker scaling would require shared state/pubsub.
 - **Phone browser limitations:** Keep the driver page in the foreground with location enabled; mobile OS/browser policies may pause GPS when locked/backgrounded. A wake lock is requested where supported. Render cold starts may delay the first upload; the page retries and reconnects automatically.
-- **ETA and scope:** Real GPS uses a straight-line distance estimate at configured speed, not road routing or live traffic. These endpoints are demo/public by design; add authentication before using them for real customer operations.
-- **Supabase:** Existing CP1/CP2 Postgres compatibility and deployed behavior have been verified. This new `live_tracking` branch must be deployed and smoke-tested before claiming its phone flow is verified on Supabase.
+- **ETA and scope:** OSRM road routes and duration are estimates, not live traffic. The public demo server has no uptime SLA; requests are throttled, cached, and use straight-line fallback on failure. Off-route phones use straight-line ETA rather than silently claiming a road estimate. Automatic rerouting is not yet implemented. These endpoints are demo/public by design; add authentication before using them for real customer operations.
+- **Supabase:** The routing/hub branch adds `shipment_route_plans` and `hub_states` without altering existing columns. Local SQLite tests are complete; deploy and smoke-test the additive tables and Postgres reset path before claiming this branch is production-verified on Supabase.
 - **Frontend tests mock `maplibre-gl`:** React/Vitest tests verify UI, KPIs, drawer, Chaos Panel, and WS reconnect in `jsdom`; WebGL map rendering should be visually verified in Chrome.

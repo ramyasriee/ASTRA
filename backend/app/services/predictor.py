@@ -10,6 +10,7 @@ from app.models.schemas import (
     ForecastPoint,
     InventoryForecastOut,
 )
+from app.services.hubs import active_hub_ids
 from app.models.tables import (
     DemandHistory,
     InventoryItem,
@@ -143,6 +144,8 @@ def build_inventory_forecast(
     silent_inbound_units = 0.0
     linked_ids: list[str] = []
     drivers: list[str] = []
+    if len(history_units) < 2:
+        drivers.append("Cold start: baseline demand estimate; collect real demand history")
 
     for link, shipment in inbound_links:
         linked_ids.append(shipment.id)
@@ -226,7 +229,7 @@ def build_inventory_forecast(
     else:
         risk_tier = "healthy"
 
-    if not drivers and risk_tier != "healthy":
+    if not any(driver.startswith("Cold start") for driver in drivers) and not drivers and risk_tier != "healthy":
         drivers.append(
             f"Projected balance drops to {round(min_p50, 1)} {sku.unit} vs reorder point {round(reorder_point, 1)}"
         )
@@ -248,6 +251,8 @@ def build_inventory_forecast(
     return InventoryForecastOut(
         hub_id=item.hub_id,
         sku_id=item.sku_id,
+        history_days=len(history_units),
+        cold_start=len(history_units) < 2,
         hourly_burn_rate=round(hourly_burn, 2),
         effective_daily_burn=effective_daily,
         demand_volatility_daily=sigma_daily,
@@ -270,8 +275,13 @@ async def compute_all_forecasts(
     horizon_hours: int = 48,
     now: datetime | None = None,
 ) -> dict[str, InventoryForecastOut]:
-    """Load inventory, SKUs, 30-day history, and shipment links to forecast all hub-SKU pairs."""
-    items = (await session.execute(select(InventoryItem).order_by(InventoryItem.id))).scalars().all()
+    """Forecast active hub-SKU pairs; inactive hubs retain data but have no live forecast."""
+    active_ids = await active_hub_ids(session)
+    items = (
+        await session.execute(
+            select(InventoryItem).where(InventoryItem.hub_id.in_(active_ids)).order_by(InventoryItem.id)
+        )
+    ).scalars().all() if active_ids else []
     skus = {s.id: s for s in (await session.execute(select(SKU))).scalars().all()}
 
     hist_rows = (

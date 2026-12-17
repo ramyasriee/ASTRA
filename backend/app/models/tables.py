@@ -124,6 +124,18 @@ class Hub(Base):
     lng: Mapped[float] = mapped_column(Float, nullable=False)
 
 
+class HubState(Base):
+    """Operational lifecycle kept separately to avoid altering deployed hubs rows."""
+
+    __tablename__ = "hub_states"
+
+    hub_id: Mapped[str] = mapped_column(ForeignKey("hubs.id", ondelete="CASCADE"), primary_key=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    custom: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 class SKU(Base):
     """Canonical paper SKU tracked across regional hubs."""
 
@@ -182,6 +194,20 @@ class ShipmentInventoryLink(Base):
     shipment_kind: Mapped[str] = mapped_column(String(32), nullable=False, default="customer_delivery")
     quantity: Mapped[float] = mapped_column(Float, nullable=False)
     credited: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class ShipmentRoutePlan(Base):
+    """Routing provenance and metrics kept separate for zero-downtime additive deployment."""
+
+    __tablename__ = "shipment_route_plans"
+
+    shipment_id: Mapped[str] = mapped_column(
+        ForeignKey("shipments.id", ondelete="CASCADE"), primary_key=True
+    )
+    provider: Mapped[str] = mapped_column(String(48), nullable=False)
+    distance_km: Mapped[float] = mapped_column(Float, nullable=False)
+    duration_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    calculated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
 class LiveTracking(Base):

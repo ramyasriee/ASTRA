@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Bot,
   Boxes,
+  Building2,
   CheckCircle2,
   Map as MapIcon,
   PackagePlus,
@@ -27,6 +28,7 @@ interface HeaderKPIProps {
   lastUpdatedAt: string | null
   livePhoneCount?: number
   onCreateShipment?: () => void
+  onManageHubs?: () => void
 }
 
 export function HeaderKPI({
@@ -40,6 +42,7 @@ export function HeaderKPI({
   lastUpdatedAt,
   livePhoneCount = 0,
   onCreateShipment,
+  onManageHubs,
 }: HeaderKPIProps) {
   const isConnected = connectionState === 'connected'
   const atRiskSkuCount = inventoryKpis
@@ -71,6 +74,11 @@ export function HeaderKPI({
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
+        {onManageHubs && (
+          <button type="button" onClick={onManageHubs} className="flex cursor-pointer items-center gap-1.5 rounded border border-[#B99E6B] bg-[#F6F1E7] px-3 py-1.5 text-xs font-bold text-[#1E1B18] hover:bg-[#E7D8B9]">
+            <Building2 className="h-4 w-4" /> Manage Hubs
+          </button>
+        )}
         {onCreateShipment && (
           <button type="button" onClick={onCreateShipment} className="flex cursor-pointer items-center gap-1.5 rounded border-2 border-[#1E1B18] bg-[#1E1B18] px-3 py-1.5 text-xs font-bold text-[#F6F1E7] hover:bg-[#3A3128]">
             <PackagePlus className="h-4 w-4" /> New Shipment

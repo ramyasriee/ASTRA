@@ -143,7 +143,7 @@ async def test_live_phone_eta_and_release(tmp_path):
 
             detail = (await client.get("/api/shipments/SHP-101")).json()
             gps = next(e for e in detail["events"] if e["type"] == "gps_ping")
-            assert gps["payload"]["eta_method"] == "straight_line_estimate"
+            assert gps["payload"]["eta_method"] == "straight_line_fallback"
             assert gps["payload"]["source"] == "phone"
 
             released = await client.post("/api/live/SHP-101/release")

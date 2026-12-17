@@ -139,6 +139,7 @@ describe('DashboardPage Control Room', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
   })
 
   it('renders KPI, shipment cards, live WebSocket delay update, and drawer timeline', async () => {
@@ -192,8 +193,10 @@ describe('DashboardPage Control Room', () => {
     await user.click(screen.getByRole('button', { name: /Send Duplicate Event/i }))
     expect(await screen.findByText(/Duplicate sent for SHP-101/i)).toBeInTheDocument()
 
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     await user.click(screen.getByRole('button', { name: /Reset Demo/i }))
-    expect(await screen.findByText(/Demo reset:/i)).toBeInTheDocument()
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Custom hubs'))
+    expect(await screen.findByText(/Demo reset; custom hubs preserved:/i)).toBeInTheDocument()
 
     // Select delivered shipment SHP-102 -> Delay & Silence buttons must disable
     await user.selectOptions(screen.getByLabelText('Target shipment'), 'SHP-102')

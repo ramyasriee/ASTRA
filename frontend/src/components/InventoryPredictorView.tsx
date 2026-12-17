@@ -112,8 +112,8 @@ export function InventoryPredictorView({
                 onChange={(e) => onHubFilterChange(e.target.value)}
                 className="rounded border border-[#B99E6B] bg-[#F6F1E7] px-2 py-1 font-mono text-[11px] font-bold text-[#1E1B18]"
               >
-                <option value="all">All Hubs ({inventory.hubs.length})</option>
-                {inventory.hubs.map((h) => (
+                <option value="all">All Active Hubs ({inventory.hubs.filter((h) => h.active !== false).length})</option>
+                {inventory.hubs.filter((h) => h.active !== false).map((h) => (
                   <option key={h.id} value={h.id}>
                     {h.name}
                   </option>
@@ -196,6 +196,7 @@ export function InventoryPredictorView({
                         {item.hub_id}
                       </span>
                       <span className="font-bold text-[#1E1B18]">{item.sku_name}</span>
+                      {item.forecast.cold_start && <span title="Using configured baseline until real demand history is collected" className="rounded border border-sky-700 bg-sky-100 px-1 py-0.5 font-mono text-[9px] font-bold text-sky-900">COLD START</span>}
                       <span className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${badge.cls}`}>
                         {badge.label}
                       </span>

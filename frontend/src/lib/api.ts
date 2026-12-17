@@ -1,6 +1,9 @@
 import type {
   AskAgentResponse,
   DashboardResponse,
+  HubCreateRequest,
+  HubOut,
+  HubUpdateRequest,
   InventoryDashboardResponse,
   LiveTrackingResponse,
   PhonePosition,
@@ -114,6 +117,18 @@ export function updateSimulatorSpeed(speed: number): Promise<{ speed: number }> 
 
 export function fetchInventoryDashboard(): Promise<InventoryDashboardResponse> {
   return requestJson<InventoryDashboardResponse>('/api/inventory')
+}
+
+export function createHub(body: HubCreateRequest): Promise<HubOut> {
+  return requestJson<HubOut>('/api/hubs', { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function updateHub(hubId: string, body: HubUpdateRequest): Promise<HubOut> {
+  return requestJson<HubOut>(`/api/hubs/${encodeURIComponent(hubId)}`, { method: 'PATCH', body: JSON.stringify(body) })
+}
+
+export function deleteHub(hubId: string): Promise<HubOut> {
+  return requestJson<HubOut>(`/api/hubs/${encodeURIComponent(hubId)}?cascade=true`, { method: 'DELETE' })
 }
 
 export function triggerRestockAgent(): Promise<{
