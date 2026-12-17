@@ -1,0 +1,207 @@
+import asyncio
+from datetime import timedelta
+import logging
+from typing import Any
+import uuid
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import selectinload
+
+from app.models.tables import Event, Order, Shipment, ensure_utc, utc_now
+
+logger = logging.getLogger(__name__)
+
+
+def interpolate_route(route: list[list[float]], progress: float) -> tuple[float, float]:
+    """Interpolate (lat, lng) along a multi-point route for progress in [0.0, 1.0]."""
+    if not route:
+        return 0.0, 0.0
+    if len(route) == 1 or progress <= 0.0:
+        return float(route[0][0]), float(route[0][1])
+    if progress >= 1.0:
+        return float(route[-1][0]), float(route[-1][1])
+
+    segments = len(route) - 1
+    scaled = progress * segments
+    idx = min(int(scaled), segments - 1)
+    local_t = scaled - idx
+    lat1, lng1 = route[idx]
+    lat2, lng2 = route[idx + 1]
+    return (
+        round(lat1 + (lat2 - lat1) * local_t, 5),
+        round(lng1 + (lng2 - lng1) * local_t, 5),
+    )
+
+
+class SimulatorRunner:
+    """In-process async simulator sending shipment events through POST /api/events."""
+
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        base_url: str,
+        tick_seconds: float = 1.5,
+        speed: float = 1.0,
+    ) -> None:
+        self._session_factory = session_factory
+        self._base_url = base_url.rstrip("/")
+        self._tick_seconds = tick_seconds
+        self.speed = speed
+        self._progress: dict[str, float] = {}
+        self._silenced: set[str] = set()
+        self._delayed_minutes: dict[str, int] = {}
+        self._last_events: dict[str, dict[str, Any]] = {}
+        self._running = False
+
+    def reset(self) -> None:
+        self._progress.clear()
+        self._silenced.clear()
+        self._delayed_minutes.clear()
+        self._last_events.clear()
+
+    def set_speed(self, speed: float) -> None:
+        self.speed = max(0.2, min(10.0, speed))
+
+    def silence_shipment(self, shipment_id: str) -> None:
+        self._silenced.add(shipment_id)
+
+    async def _post_event(self, client: httpx.AsyncClient, event_body: dict[str, Any]) -> dict[str, Any]:
+        resp = await client.post(f"{self._base_url}/api/events", json=event_body, timeout=5.0)
+        resp.raise_for_status()
+        self._last_events[event_body["shipment_id"]] = event_body
+        return resp.json()
+
+    async def delay_shipment(self, shipment_id: str, delay_minutes: int = 90) -> dict[str, Any]:
+        self._delayed_minutes[shipment_id] = delay_minutes
+        self._silenced.discard(shipment_id)
+
+        async with self._session_factory() as session:
+            stmt = (
+                select(Shipment)
+                .where(Shipment.id == shipment_id)
+                .options(selectinload(Shipment.order).selectinload(Order.promise))
+            )
+            shipment = (await session.execute(stmt)).scalar_one_or_none()
+            if shipment is None or shipment.order.promise is None:
+                raise KeyError(shipment_id)
+            due_at = ensure_utc(shipment.order.promise.due_at)
+            assert due_at is not None
+            new_eta = due_at + timedelta(minutes=delay_minutes)
+            lat, lng = shipment.last_lat, shipment.last_lng
+
+        event_body = {
+            "event_id": str(uuid.uuid4()),
+            "shipment_id": shipment_id,
+            "type": "eta_delayed",
+            "payload": {
+                "lat": lat,
+                "lng": lng,
+                "eta": new_eta.isoformat(),
+                "reason": f"Traffic & dock congestion (+{delay_minutes}m)",
+            },
+            "occurred_at": utc_now().isoformat(),
+        }
+        async with httpx.AsyncClient() as client:
+            return await self._post_event(client, event_body)
+
+    async def send_duplicate_event(self, shipment_id: str) -> dict[str, Any]:
+        event_body = self._last_events.get(shipment_id)
+        if event_body is None:
+            async with self._session_factory() as session:
+                stmt = (
+                    select(Event)
+                    .where(Event.shipment_id == shipment_id)
+                    .order_by(Event.occurred_at.desc())
+                    .limit(1)
+                )
+                ev = (await session.execute(stmt)).scalar_one_or_none()
+                if ev is None:
+                    raise KeyError(shipment_id)
+                occurred = ensure_utc(ev.occurred_at)
+                assert occurred is not None
+                event_body = {
+                    "event_id": ev.event_id,
+                    "shipment_id": ev.shipment_id,
+                    "type": ev.type,
+                    "payload": ev.payload,
+                    "occurred_at": occurred.isoformat(),
+                }
+
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(f"{self._base_url}/api/events", json=event_body, timeout=5.0)
+            resp.raise_for_status()
+            return resp.json()
+
+    async def step_once(self, client: httpx.AsyncClient) -> None:
+        async with self._session_factory() as session:
+            stmt = (
+                select(Shipment)
+                .where(Shipment.status != "delivered")
+                .options(selectinload(Shipment.order).selectinload(Order.promise))
+            )
+            shipments = (await session.execute(stmt)).scalars().all()
+
+        now = utc_now()
+        step_delta = 0.025 * self.speed
+
+        for idx, shipment in enumerate(shipments):
+            if shipment.id in self._silenced or shipment.status == "silent":
+                continue
+
+            # Stagger initial positions slightly on first tick so trucks are spread out
+            default_progress = min(0.05 + (idx % 6) * 0.06, 0.45)
+            prev_p = self._progress.get(shipment.id, default_progress)
+            next_p = min(1.0, prev_p + step_delta)
+            self._progress[shipment.id] = next_p
+
+            lat, lng = interpolate_route(shipment.route, next_p)
+            is_delivered = next_p >= 1.0
+
+            promise = shipment.order.promise
+            assert promise is not None
+            due_at = ensure_utc(promise.due_at)
+            assert due_at is not None
+
+            if shipment.id in self._delayed_minutes:
+                eta = due_at + timedelta(minutes=self._delayed_minutes[shipment.id])
+            else:
+                remaining_ratio = max(0.0, 1.0 - next_p)
+                eta = now + timedelta(minutes=max(2, round(60 * remaining_ratio)))
+                if eta > due_at:
+                    eta = due_at - timedelta(minutes=5)
+
+            event_body = {
+                "event_id": str(uuid.uuid4()),
+                "shipment_id": shipment.id,
+                "type": "delivered" if is_delivered else "gps_ping",
+                "payload": {
+                    "lat": lat,
+                    "lng": lng,
+                    "eta": (now if is_delivered else eta).isoformat(),
+                    "progress_pct": round(next_p * 100, 1),
+                },
+                "occurred_at": utc_now().isoformat(),
+            }
+            try:
+                await self._post_event(client, event_body)
+            except Exception as exc:
+                logger.warning("Simulator failed to post event for %s: %s", shipment.id, exc)
+
+    async def run_forever(self) -> None:
+        self._running = True
+        # Brief delay so FastAPI completes startup and starts listening
+        await asyncio.sleep(1.0)
+        async with httpx.AsyncClient() as client:
+            while self._running:
+                try:
+                    await self.step_once(client)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("Simulator tick error: %s", exc)
+                await asyncio.sleep(max(0.25, self._tick_seconds / max(self.speed, 0.2)))
+
+    def stop(self) -> None:
+        self._running = False
