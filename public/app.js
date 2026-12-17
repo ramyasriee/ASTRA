@@ -1,5 +1,5 @@
 /**
- * ChainPulse Logistics & Dispatch Control Tower
+ * THE SHIPMENT TRACKER // PATH 04 — Dunder Mifflin Real-Time Paper Supply Chain
  */
 
 (function () {
@@ -45,13 +45,19 @@
     return `${dayStr} ${timeStr} (${absH}h ago)`;
   }
 
+  function fmtTimeOnly(iso) {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return "--:--";
+    return dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  }
+
   function toast(message, kind = "info") {
     const container = document.getElementById("toast-container");
     const div = document.createElement("div");
     div.className = `toast ${kind}`;
     div.textContent = message;
     container.appendChild(div);
-    setTimeout(() => div.remove(), 3600);
+    setTimeout(() => div.remove(), 3400);
   }
 
   async function api(path, options = {}) {
@@ -72,6 +78,28 @@
     renderAll();
   }
 
+  function connectEventStream() {
+    if (typeof EventSource === "undefined") return;
+    const pill = document.getElementById("sse-status");
+    const es = new EventSource("/api/stream");
+    es.onmessage = async (evt) => {
+      try {
+        const msg = JSON.parse(evt.data);
+        if (msg.type && msg.type !== "connected") {
+          await loadDashboard();
+        }
+      } catch {
+        // Ignore malformed SSE comments
+      }
+    };
+    es.onopen = () => {
+      pill.innerHTML = `<span class="pulse-dot"></span><span>SSE STREAM: LIVE</span>`;
+    };
+    es.onerror = () => {
+      pill.innerHTML = `<span class="pulse-dot" style="background:#dc2626"></span><span style="color:#dc2626">RECONNECTING...</span>`;
+    };
+  }
+
   function populateSelects() {
     const hubs = state.data.hubs || [];
     const filterHubEl = document.getElementById("filter-hub");
@@ -87,8 +115,8 @@
       .join("");
 
     if (filterHubEl.options.length <= 1) {
-      filterHubEl.innerHTML = `<option value="ALL">All Hubs</option>` + hubOpts;
-      invHubEl.innerHTML = `<option value="ALL">All Warehouses</option>` + hubOpts;
+      filterHubEl.innerHTML = `<option value="ALL">All Branches</option>` + hubOpts;
+      invHubEl.innerHTML = `<option value="ALL">All Branches</option>` + hubOpts;
     }
 
     if (dispOrig.options.length === 0) {
@@ -100,7 +128,7 @@
     if (trfFrom.options.length === 0) {
       trfFrom.innerHTML = hubOpts;
       trfTo.innerHTML = hubOpts;
-      if (hubs.length > 4) trfTo.selectedIndex = 4;
+      if (hubs.length > 1) trfTo.selectedIndex = 1;
     }
 
     const uniqueSkus = [];
@@ -155,6 +183,7 @@
     renderBadges();
     renderKpis();
     renderOverviewCharts();
+    renderEventsStream();
     renderAlerts();
     renderPipeline();
     renderEtaMonitor();
@@ -168,7 +197,7 @@
     const container = document.getElementById("sidebar-hubs");
     container.innerHTML = state.data.hubs
       .map((h) => {
-        const barColor = h.utilization_pct > 82 ? "#f59e0b" : "#10b981";
+        const barColor = h.utilization_pct > 75 ? "#dc2626" : "#0052cc";
         return `
           <div class="sidebar-hub-item" data-hub="${esc(h.id)}">
             <div class="hub-mini-top">
@@ -201,43 +230,63 @@
 
   function renderKpis() {
     const s = state.data.summary;
-    const kpis = [
+    const truckSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>`;
+    const clockSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>`;
+    const alertSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
+    const gitSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v9a3 3 0 003 3h6"/></svg>`;
+
+    const cards = [
       {
-        label: "Active Shipments",
+        cls: "",
+        iconCls: "blue",
+        icon: truckSvg,
+        label: "Paper Shipments",
+        badge: `<span class="badge badge-blue">${s.delivered_shipments} Delivered</span>`,
         value: s.active_shipments,
-        badge: `<span class="badge badge-cyan">${s.delivered_shipments} Delivered</span>`,
-        foot: `Total tracked manifests: ${s.total_shipments}`,
+        foot: `Track every paper shipment (${s.total_shipments} total)`,
       },
       {
-        label: "On-Time SLA Rate",
+        cls: "",
+        iconCls: "red",
+        icon: clockSvg,
+        label: "Real-Time SLA",
+        badge: `<span class="badge ${s.on_time_rate_pct >= 85 ? "badge-green" : "badge-red"}">${s.avg_transit_hrs}h avg</span>`,
         value: `${s.on_time_rate_pct}%`,
-        badge: `<span class="badge ${s.on_time_rate_pct >= 90 ? "badge-emerald" : "badge-amber"}">${s.on_time_rate_pct >= 90 ? "Healthy SLA" : "SLA Watch"}</span>`,
-        foot: `7-day avg transit: ${s.avg_transit_hrs} hrs`,
+        foot: "Status updates as they happen",
       },
       {
-        label: "Delayed / At-Risk",
+        cls: "highlight-yellow",
+        iconCls: "ink",
+        icon: alertSvg,
+        label: "Delayed / Holds",
+        badge: `<span class="badge badge-red">${state.data.alerts.length} Open</span>`,
         value: s.delayed_shipments,
-        badge: `<span class="badge ${s.delayed_shipments > 0 ? "badge-rose" : "badge-emerald"}">${s.delayed_shipments > 0 ? "Action Needed" : "All Clear"}</span>`,
-        foot: `${state.data.alerts.length} open control alerts`,
+        foot: s.delayed_shipments > 0 ? "Corridor bottlenecks need reroute" : "All corridors clear",
       },
       {
-        label: "Network Stock Value",
+        cls: "",
+        iconCls: "yellow",
+        icon: gitSvg,
+        label: "Paper Stock Value",
+        badge: `<span class="badge ${s.low_stock_alerts > 0 ? "badge-red" : "badge-green"}">${s.low_stock_alerts} Low SKU</span>`,
         value: `$${(s.total_inventory_value / 1000000).toFixed(2)}M`,
-        badge: `<span class="badge ${s.low_stock_alerts > 0 ? "badge-amber" : "badge-emerald"}">${s.low_stock_alerts} Low Stock</span>`,
-        foot: `${s.pending_transfers} active hub transfers`,
+        foot: `${s.pending_transfers} active branch transfers`,
       },
     ];
 
-    document.getElementById("kpi-grid").innerHTML = kpis
+    document.getElementById("kpi-grid").innerHTML = cards
       .map(
-        (k) => `
-      <div class="kpi-card">
+        (c) => `
+      <div class="kpi-card ${c.cls}">
         <div class="kpi-top">
-          <span>${esc(k.label)}</span>
-          ${k.badge}
+          <div style="display:flex;align-items:center;gap:8px">
+            <div class="kpi-icon ${c.iconCls}">${c.icon}</div>
+            <span class="kpi-label">${esc(c.label)}</span>
+          </div>
+          ${c.badge}
         </div>
-        <div class="kpi-value">${esc(k.value)}</div>
-        <div class="kpi-foot">${esc(k.foot)}</div>
+        <div class="kpi-value">${esc(c.value)}</div>
+        <div class="kpi-foot">${esc(c.foot)}</div>
       </div>
     `
       )
@@ -277,12 +326,27 @@
     });
   }
 
+  function renderEventsStream() {
+    const el = document.getElementById("events-stream");
+    const events = state.data.events || [];
+    el.innerHTML = events
+      .map(
+        (ev) => `
+      <div class="ev-line">
+        <span class="ev-time">[${fmtTimeOnly(ev.created_at)}]</span>
+        <span class="ev-lvl-${esc(ev.level)}">${esc(ev.message)}</span>
+      </div>
+    `
+      )
+      .join("");
+  }
+
   function renderAlerts() {
     const alerts = state.data.alerts || [];
     document.getElementById("alert-count-badge").textContent = `${alerts.length} Open`;
     const feed = document.getElementById("alerts-feed");
     if (alerts.length === 0) {
-      feed.innerHTML = `<div class="alert-item info"><div class="alert-title">All Corridors Nominal</div><div class="alert-msg">No active disruption or reorder exceptions detected.</div></div>`;
+      feed.innerHTML = `<div class="alert-item info"><div class="alert-title">All Corridors Nominal</div><div class="alert-msg">No active disruption or low-paper alerts.</div></div>`;
       return;
     }
 
@@ -292,15 +356,15 @@
       <div class="alert-item ${esc(a.severity)}">
         <div class="alert-title">
           <span>${esc(a.title)}</span>
-          <span class="badge ${a.severity === "critical" ? "badge-rose" : a.severity === "warning" ? "badge-amber" : "badge-cyan"}">${esc(a.severity)}</span>
+          <span class="badge ${a.severity === "critical" ? "badge-red" : a.severity === "warning" ? "badge-yellow" : "badge-blue"}">${esc(a.severity)}</span>
         </div>
         <div class="alert-msg">${esc(a.message)}</div>
         <div class="alert-actions">
           ${
             a.shipment_id
-              ? `<button class="btn btn-sm btn-emerald" data-mitigate="${esc(a.shipment_id)}">Reroute / Expedite</button>
+              ? `<button class="btn btn-sm btn-green" data-mitigate="${esc(a.shipment_id)}">Reroute / Expedite</button>
                  <button class="btn btn-sm btn-ghost" data-inspect="${esc(a.shipment_id)}">Inspect</button>`
-              : `<button class="btn btn-sm btn-primary" data-goto-transfers="1">Rebalance Stock</button>`
+              : `<button class="btn btn-sm btn-blue" data-goto-transfers="1">Rebalance Stock</button>`
           }
           <button class="btn btn-sm btn-ghost" data-resolve-alert="${a.id}">Dismiss</button>
         </div>
@@ -328,8 +392,8 @@
   }
 
   function priorityBadge(p) {
-    if (p === "Critical") return `<span class="badge badge-rose">Critical</span>`;
-    if (p === "High") return `<span class="badge badge-amber">High</span>`;
+    if (p === "Critical") return `<span class="badge badge-red">Critical</span>`;
+    if (p === "High") return `<span class="badge badge-yellow">High</span>`;
     return `<span class="badge badge-slate">Standard</span>`;
   }
 
@@ -348,19 +412,19 @@
           <div class="kanban-col">
             <div class="kanban-col-head">
               <span>${esc(stage)}</span>
-              <span class="badge badge-slate">${colItems.length}</span>
+              <span class="badge badge-yellow">${colItems.length}</span>
             </div>
             <div class="kanban-cards">
               ${
                 colItems.length === 0
-                  ? `<div class="ship-meta" style="padding:12px 4px">No shipments in stage</div>`
+                  ? `<div class="ship-meta" style="padding:10px 2px">No shipments in stage</div>`
                   : colItems
                       .map(
                         (s) => `
                 <div class="ship-card ${s.is_delayed ? "delayed" : ""}" data-open-ship="${esc(s.id)}">
                   <div class="ship-card-top">
-                    <span class="mono">${esc(s.id)}</span>
-                    ${s.is_delayed ? `<span class="badge badge-rose">+${s.delay_hours}h Delay</span>` : priorityBadge(s.priority)}
+                    <span class="mono"><strong>${esc(s.id)}</strong></span>
+                    ${s.is_delayed ? `<span class="badge badge-red">+${s.delay_hours}h Delay</span>` : priorityBadge(s.priority)}
                   </div>
                   <div class="route-line">
                     <span>${esc(s.origin_code)}</span>
@@ -375,12 +439,12 @@
                   <div class="ship-card-actions">
                     ${
                       s.stage !== "Delivered"
-                        ? `<button class="btn btn-sm btn-primary" data-advance="${esc(s.id)}">Advance →</button>`
-                        : `<span class="badge badge-emerald">Completed</span>`
+                        ? `<button class="btn btn-sm btn-blue" data-advance="${esc(s.id)}">Advance →</button>`
+                        : `<span class="badge badge-green">Delivered</span>`
                     }
                     ${
                       s.is_delayed && s.stage !== "Delivered"
-                        ? `<button class="btn btn-sm btn-emerald" data-mitigate="${esc(s.id)}">Mitigate</button>`
+                        ? `<button class="btn btn-sm btn-green" data-mitigate="${esc(s.id)}">Mitigate</button>`
                         : ""
                     }
                   </div>
@@ -402,7 +466,7 @@
             <tr>
               <th>Shipment</th>
               <th>Corridor</th>
-              <th>Cargo Manifest</th>
+              <th>Paper Manifest</th>
               <th>Carrier / Mode</th>
               <th>Stage</th>
               <th>Priority</th>
@@ -423,14 +487,14 @@
                 <td>${esc(s.sku_summary)}<div class="ship-meta">${s.weight_kg.toLocaleString()} kg</div></td>
                 <td>${esc(s.carrier)}<div class="ship-meta">${esc(s.transport_mode)}</div></td>
                 <td>
-                  <span class="badge ${s.stage === "Delivered" ? "badge-emerald" : s.is_delayed ? "badge-rose" : "badge-cyan"}">${esc(s.stage)}</span>
+                  <span class="badge ${s.stage === "Delivered" ? "badge-green" : s.is_delayed ? "badge-red" : "badge-blue"}">${esc(s.stage)}</span>
                 </td>
                 <td>${priorityBadge(s.priority)}</td>
                 <td class="num">${fmtEta(s.projected_eta)}</td>
                 <td>
                   <div style="display:flex;gap:6px">
                     <button class="btn btn-sm btn-ghost" data-open-ship="${esc(s.id)}">Inspect</button>
-                    ${s.stage !== "Delivered" ? `<button class="btn btn-sm btn-primary" data-advance="${esc(s.id)}">Advance</button>` : ""}
+                    ${s.stage !== "Delivered" ? `<button class="btn btn-sm btn-blue" data-advance="${esc(s.id)}">Advance</button>` : ""}
                   </div>
                 </td>
               </tr>
@@ -473,7 +537,7 @@
         <thead>
           <tr>
             <th>Shipment / Tracking</th>
-            <th>Route</th>
+            <th>Corridor</th>
             <th>Route Progress</th>
             <th>Scheduled ETA</th>
             <th>Projected ETA</th>
@@ -484,7 +548,7 @@
         <tbody>
           ${
             items.length === 0
-              ? `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:24px">No matching routes in this filter.</td></tr>`
+              ? `<tr><td colspan="7" style="text-align:center;color:var(--ink-muted);padding:24px">No matching routes in this filter.</td></tr>`
               : items
                   .map(
                     (s) => `
@@ -499,7 +563,7 @@
               </td>
               <td style="min-width:160px">
                 <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:4px">
-                  <span>${esc(s.stage)}</span>
+                  <span><strong>${esc(s.stage)}</strong></span>
                   <span class="num">${s.progress_pct}%</span>
                 </div>
                 <div class="progress-track">
@@ -507,21 +571,21 @@
                 </div>
               </td>
               <td class="num">${fmtEta(s.scheduled_eta)}</td>
-              <td class="num" style="color:${s.is_delayed ? "var(--rose)" : "var(--text)"}">${fmtEta(s.projected_eta)}</td>
+              <td class="num" style="color:${s.is_delayed ? "var(--red)" : "var(--ink)"};font-weight:700">${fmtEta(s.projected_eta)}</td>
               <td>
                 ${
                   s.is_delayed
-                    ? `<span class="badge badge-rose">+${s.delay_hours}h Delay</span><div class="ship-meta">${esc(s.delay_reason)}</div>`
-                    : `<span class="badge badge-emerald">On Schedule</span>`
+                    ? `<span class="badge badge-red">+${s.delay_hours}h Delay</span><div class="ship-meta">${esc(s.delay_reason)}</div>`
+                    : `<span class="badge badge-green">On Schedule</span>`
                 }
               </td>
               <td>
                 <div style="display:flex;gap:6px">
                   ${
                     s.is_delayed && s.stage !== "Delivered"
-                      ? `<button class="btn btn-sm btn-emerald" data-eta-mitigate="${esc(s.id)}">Expedite / Reroute</button>`
+                      ? `<button class="btn btn-sm btn-green" data-eta-mitigate="${esc(s.id)}">Expedite / Reroute</button>`
                       : s.stage !== "Delivered"
-                      ? `<button class="btn btn-sm btn-rose" data-eta-delay="${esc(s.id)}">Flag Delay</button>`
+                      ? `<button class="btn btn-sm btn-red" data-eta-delay="${esc(s.id)}">Flag Delay</button>`
                       : `<span class="badge badge-slate">Closed</span>`
                   }
                   <button class="btn btn-sm btn-ghost" data-eta-open="${esc(s.id)}">Details</button>
@@ -552,9 +616,9 @@
     const trfList = document.getElementById("transfers-list");
 
     const statusBadge = (st) => {
-      if (st === "Completed") return "badge-emerald";
-      if (st === "In Transit") return "badge-cyan";
-      if (st === "Approved") return "badge-amber";
+      if (st === "Completed") return "badge-green";
+      if (st === "In Transit") return "badge-blue";
+      if (st === "Approved") return "badge-yellow";
       return "badge-slate";
     };
 
@@ -570,22 +634,22 @@
           <span>${esc(t.from_code)}</span>
           <span class="route-arrow">→</span>
           <span>${esc(t.to_code)}</span>
-          <span class="badge badge-cyan" style="margin-left:auto">${t.quantity.toLocaleString()} units</span>
+          <span class="badge badge-yellow" style="margin-left:auto">${t.quantity.toLocaleString()} units</span>
         </div>
-        <div style="font-size:13px;font-weight:600">${esc(t.sku_name)} <span class="ship-meta mono">(${esc(t.sku)})</span></div>
+        <div style="font-size:13px;font-weight:700">${esc(t.sku_name)} <span class="ship-meta mono">(${esc(t.sku)})</span></div>
         <div class="ship-meta">${esc(t.reason)}</div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px">
           <span class="ship-meta">Req: ${esc(t.requested_by)}</span>
           ${
             t.status !== "Completed"
-              ? `<button class="btn btn-sm btn-primary" data-adv-trf="${esc(t.id)}">${
+              ? `<button class="btn btn-sm btn-blue" data-adv-trf="${esc(t.id)}">${
                   t.status === "Requested"
                     ? "Approve"
                     : t.status === "Approved"
                     ? "Dispatch Transfer"
                     : "Complete & Restock"
                 }</button>`
-              : `<span class="ship-meta" style="color:var(--emerald)">Inventory Rebalanced</span>`
+              : `<span class="badge badge-green">Restocked</span>`
           }
         </div>
       </div>
@@ -597,7 +661,7 @@
       btn.addEventListener("click", async () => {
         try {
           const res = await api(`/api/transfers/${btn.dataset.advTrf}`, { method: "PATCH" });
-          toast(`Transfer ${res.id} updated to ${res.status}`, "success");
+          toast(`Transfer ${res.id} → ${res.status}`, "success");
           await loadDashboard();
         } catch (err) {
           toast(err.message, "error");
@@ -605,7 +669,6 @@
       })
     );
 
-    // Inventory matrix
     const hubMap = Object.fromEntries(state.data.hubs.map((h) => [h.id, h]));
     const rows = state.data.inventory.filter(
       (i) => state.invHubFilter === "ALL" || i.hub_id === state.invHubFilter
@@ -615,15 +678,15 @@
       <table class="data-table">
         <thead>
           <tr>
-            <th>Warehouse Hub</th>
+            <th>Branch</th>
             <th>SKU</th>
-            <th>Item Name</th>
+            <th>Paper Product</th>
             <th>Category</th>
             <th>On Hand</th>
             <th>Reserved</th>
             <th>Available</th>
             <th>Reorder Point</th>
-            <th>Stock Status</th>
+            <th>Status</th>
           </tr>
         </thead>
         <tbody>
@@ -642,7 +705,7 @@
                 <td class="num">${i.qty_reserved.toLocaleString()}</td>
                 <td class="num">${avail.toLocaleString()}</td>
                 <td class="num">${i.reorder_point.toLocaleString()}</td>
-                <td>${low ? `<span class="badge badge-rose">Below Reorder</span>` : `<span class="badge badge-emerald">Healthy</span>`}</td>
+                <td>${low ? `<span class="badge badge-red">Below Reorder</span>` : `<span class="badge badge-green">Healthy</span>`}</td>
               </tr>
             `;
             })
@@ -685,27 +748,27 @@
   function renderDrawer(shipmentId) {
     const s = state.data?.shipments.find((x) => x.id === shipmentId);
     if (!s) return;
-    document.getElementById("drawer-id").textContent = s.id;
+    document.getElementById("drawer-id").textContent = `${s.id} • ${s.stage}`;
     document.getElementById("drawer-tracking").textContent = s.tracking_code;
 
     const body = document.getElementById("drawer-body");
     body.innerHTML = `
-      <div class="card" style="padding:14px">
-        <div class="route-line" style="font-size:16px">
+      <div class="card" style="padding:12px;box-shadow:3px 3px 0 var(--blue-shadow)">
+        <div class="route-line" style="font-size:15px">
           <span>${esc(s.origin_code)} (${esc(s.origin_city)})</span>
           <span class="route-arrow">→</span>
           <span>${esc(s.dest_code)} (${esc(s.dest_city)})</span>
         </div>
         <div class="ship-meta">${esc(s.sku_summary)} • ${s.total_units.toLocaleString()} units • ${s.weight_kg.toLocaleString()} kg</div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
-          <span class="badge badge-cyan">${esc(s.stage)}</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
+          <span class="badge badge-blue">${esc(s.stage)}</span>
           ${priorityBadge(s.priority)}
-          ${s.is_delayed ? `<span class="badge badge-rose">+${s.delay_hours}h Delay</span>` : `<span class="badge badge-emerald">On Schedule</span>`}
+          ${s.is_delayed ? `<span class="badge badge-red">+${s.delay_hours}h Delay</span>` : `<span class="badge badge-green">On Schedule</span>`}
         </div>
       </div>
 
       <div>
-        <div class="sidebar-heading" style="padding:0;margin-bottom:10px">Corridor Checkpoints</div>
+        <div class="card-eyebrow" style="margin-bottom:8px">// CHECKPOINT TIMELINE</div>
         <div class="checkpoint-list">
           ${s.checkpoints
             .map(
@@ -713,7 +776,7 @@
             <div class="cp-item">
               <div class="cp-dot ${cp.done ? "done" : ""}"></div>
               <div>
-                <div style="font-weight:600;font-size:13px">${esc(cp.label)}</div>
+                <div style="font-weight:700;font-size:12.5px">${esc(cp.label)}</div>
                 <div class="ship-meta">${cp.done ? "Verified" : "Scheduled"} • ${fmtEta(cp.time)}</div>
               </div>
             </div>
@@ -723,17 +786,17 @@
         </div>
       </div>
 
-      <div class="card" style="padding:14px">
-        <div style="font-size:12.5px;color:var(--text-muted)">Carrier: <strong style="color:var(--text)">${esc(s.carrier)}</strong> (${esc(s.transport_mode)})</div>
-        <div style="font-size:12.5px;color:var(--text-muted)">Scheduled ETA: <strong style="color:var(--text)">${fmtEta(s.scheduled_eta)}</strong></div>
-        <div style="font-size:12.5px;color:var(--text-muted)">Projected ETA: <strong style="color:${s.is_delayed ? "var(--rose)" : "var(--emerald)"}">${fmtEta(s.projected_eta)}</strong></div>
-        ${s.delay_reason ? `<div style="font-size:12px;color:var(--amber)">Note: ${esc(s.delay_reason)}</div>` : ""}
+      <div class="card" style="padding:12px;box-shadow:none">
+        <div class="ship-meta">Carrier: <strong>${esc(s.carrier)}</strong> (${esc(s.transport_mode)})</div>
+        <div class="ship-meta">Scheduled ETA: <strong>${fmtEta(s.scheduled_eta)}</strong></div>
+        <div class="ship-meta">Projected ETA: <strong style="color:${s.is_delayed ? "var(--red)" : "var(--green)"}">${fmtEta(s.projected_eta)}</strong></div>
+        ${s.delay_reason ? `<div class="ship-meta" style="color:var(--red);font-weight:700">Note: ${esc(s.delay_reason)}</div>` : ""}
       </div>
 
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        ${s.stage !== "Delivered" ? `<button class="btn btn-primary" id="drw-adv">Advance Stage →</button>` : ""}
-        ${s.is_delayed && s.stage !== "Delivered" ? `<button class="btn btn-emerald" id="drw-mit">Reroute / Mitigate</button>` : ""}
-        ${!s.is_delayed && s.stage !== "Delivered" ? `<button class="btn btn-rose" id="drw-del">Flag Corridor Delay</button>` : ""}
+        ${s.stage !== "Delivered" ? `<button class="btn btn-blue" id="drw-adv">Advance Stage →</button>` : ""}
+        ${s.is_delayed && s.stage !== "Delivered" ? `<button class="btn btn-green" id="drw-mit">Reroute / Mitigate</button>` : ""}
+        ${!s.is_delayed && s.stage !== "Delivered" ? `<button class="btn btn-red" id="drw-del">Flag Corridor Delay</button>` : ""}
       </div>
     `;
 
@@ -748,10 +811,10 @@
     document.querySelectorAll(".view-section").forEach((s) => s.classList.toggle("active", s.id === `view-${view}`));
 
     const titles = {
-      overview: ["Control Tower Overview", "Real-time dispatch pipeline, corridor ETAs, and multi-hub inventory telemetry"],
-      pipeline: ["Shipment Dispatch Pipeline", "Track and advance shipments across every fulfillment & linehaul stage"],
-      eta: ["Route & SLA ETA Monitor", "Monitor corridor progress, projected arrivals, and mitigate route disruptions"],
-      transfers: ["Warehouse Transfers & Inventory", "Rebalance stock across regional distribution hubs in real time"],
+      overview: ["THE SHIPMENT TRACKER", "Track every Dunder Mifflin paper shipment. Status updates as they happen."],
+      pipeline: ["SHIPMENT PIPELINE", "Advance paper shipments across every dispatch, linehaul, and delivery stage."],
+      eta: ["ROUTE & ETA MONITOR", "Monitor live corridor completion, projected arrivals, and mitigate route delays."],
+      transfers: ["PAPER TRANSFERS & STOCK", "Rebalance Dunder Mifflin paper inventory across regional branches."],
     };
     const [t, sub] = titles[view] || titles.overview;
     document.getElementById("view-title").textContent = t;
@@ -878,6 +941,20 @@
       }
     });
 
+    document.getElementById("btn-pulse").addEventListener("click", async () => {
+      try {
+        const res = await api("/api/pulse", { method: "POST" });
+        if (res.updated) {
+          toast(`Live GPS update: ${res.updated} → ${res.progress_pct}%`, "success");
+        } else {
+          toast("All active shipments at destination", "info");
+        }
+        await loadDashboard();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+
     document.getElementById("btn-simulate").addEventListener("click", async () => {
       try {
         const res = await api("/api/simulate-disruption", { method: "POST" });
@@ -902,6 +979,7 @@
 
   document.addEventListener("DOMContentLoaded", async () => {
     bindEvents();
+    connectEventStream();
     try {
       await loadDashboard();
     } catch (err) {

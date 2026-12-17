@@ -1,4 +1,4 @@
-"""SQLite persistence and realistic seed data for ChainPulse Logistics."""
+"""SQLite persistence, Dunder Mifflin paper supply chain seed data, and live event stream."""
 
 from __future__ import annotations
 
@@ -37,6 +37,13 @@ def get_connection() -> Iterator[sqlite3.Connection]:
         yield conn
     finally:
         conn.close()
+
+
+def _log_event(conn: sqlite3.Connection, level: str, shipment_id: str | None, message: str) -> None:
+    conn.execute(
+        "INSERT INTO events (level, shipment_id, message, created_at) VALUES (?, ?, ?, ?)",
+        (level, shipment_id, message, _utc_iso(0)),
+    )
 
 
 def init_db(force_reset: bool = False) -> None:
@@ -129,12 +136,21 @@ def init_db(force_reset: bool = False) -> None:
                 resolved INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                level TEXT NOT NULL,
+                shipment_id TEXT,
+                message TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
             """
         )
 
         if force_reset:
             conn.executescript(
                 """
+                DELETE FROM events;
                 DELETE FROM alerts;
                 DELETE FROM kpi_daily;
                 DELETE FROM transfers;
@@ -151,12 +167,13 @@ def init_db(force_reset: bool = False) -> None:
 
 
 def _seed_data(conn: sqlite3.Connection) -> None:
+    # Dunder Mifflin Paper Co. Regional Branches & Mills
     hubs = [
-        ("HUB-LA", "LAX-01", "Pacific Gateway Port Hub", "Los Angeles", "CA", "West", 140, 265, 18000, 14, 16, "Elena Rostova", "Operational"),
-        ("HUB-DAL", "DAL-02", "South Central Fulfillment DC", "Dallas", "TX", "South", 455, 305, 15000, 11, 14, "Marcus Vance", "Operational"),
-        ("HUB-CHI", "ORD-03", "Midwest Cross-Dock Hub", "Chicago", "IL", "Midwest", 585, 175, 16500, 13, 16, "Priya Nair", "Operational"),
-        ("HUB-ATL", "ATL-04", "Southeast Distribution Center", "Atlanta", "GA", "Southeast", 665, 295, 14000, 9, 12, "Devon Brooks", "Operational"),
-        ("HUB-EWR", "EWR-05", "Atlantic Coast Express Hub", "Newark", "NJ", "Northeast", 795, 170, 17500, 15, 18, "Hannah Kim", "Operational"),
+        ("HUB-SCR", "SCR-01", "Scranton Paper Mill & Flagship Warehouse", "Scranton", "PA", "Northeast", 465, 255, 18000, 14, 16, "Darryl Philbin", "Operational"),
+        ("HUB-NYC", "NYC-02", "Manhattan Corporate Paper Hub", "New York", "NY", "Metro", 715, 290, 16500, 13, 16, "David Wallace", "Operational"),
+        ("HUB-STM", "STM-03", "Stamford Coastal Fulfillment DC", "Stamford", "CT", "East", 785, 225, 14500, 10, 12, "Karen Filippelli", "Operational"),
+        ("HUB-UTC", "UTC-04", "Utica Upstate Paper Depot", "Utica", "NY", "Upstate", 545, 145, 14000, 9, 12, "Stanley Hudson", "Operational"),
+        ("HUB-BUF", "BUF-05", "Buffalo Great Lakes Cross-Dock", "Buffalo", "NY", "West NY", 205, 165, 16000, 12, 14, "Michael Scott", "Operational"),
     ]
     conn.executemany(
         """
@@ -166,45 +183,37 @@ def _seed_data(conn: sqlite3.Connection) -> None:
         hubs,
     )
 
-    sku_catalog = [
-        ("SKU-IND-101", "Industrial Servo Controller", "Automation", 420.0),
-        ("SKU-SEN-204", "IoT Cold-Chain Sensor Kit", "Electronics", 145.0),
-        ("SKU-BAT-310", "Lithium Fleet Battery Pack", "Power", 680.0),
-        ("SKU-VAL-408", "Pneumatic Flow Valve", "Components", 95.0),
-        ("SKU-PKG-512", "Smart RFID Pallet Tag (100x)", "Packaging", 62.0),
-    ]
-
     inventory_rows = [
-        # HUB-LA (high stock on imports)
-        ("HUB-LA", "SKU-IND-101", "Industrial Servo Controller", "Automation", 2400, 320, 600, 420.0),
-        ("HUB-LA", "SKU-SEN-204", "IoT Cold-Chain Sensor Kit", "Electronics", 3100, 450, 800, 145.0),
-        ("HUB-LA", "SKU-BAT-310", "Lithium Fleet Battery Pack", "Power", 1850, 290, 500, 680.0),
-        ("HUB-LA", "SKU-VAL-408", "Pneumatic Flow Valve", "Components", 2900, 210, 700, 95.0),
-        ("HUB-LA", "SKU-PKG-512", "Smart RFID Pallet Tag (100x)", "Packaging", 3600, 400, 900, 62.0),
-        # HUB-DAL
-        ("HUB-DAL", "SKU-IND-101", "Industrial Servo Controller", "Automation", 1250, 280, 700, 420.0),
-        ("HUB-DAL", "SKU-SEN-204", "IoT Cold-Chain Sensor Kit", "Electronics", 610, 190, 750, 145.0),  # Low stock
-        ("HUB-DAL", "SKU-BAT-310", "Lithium Fleet Battery Pack", "Power", 1600, 310, 550, 680.0),
-        ("HUB-DAL", "SKU-VAL-408", "Pneumatic Flow Valve", "Components", 2200, 180, 600, 95.0),
-        ("HUB-DAL", "SKU-PKG-512", "Smart RFID Pallet Tag (100x)", "Packaging", 2450, 350, 800, 62.0),
-        # HUB-CHI
-        ("HUB-CHI", "SKU-IND-101", "Industrial Servo Controller", "Automation", 1950, 340, 650, 420.0),
-        ("HUB-CHI", "SKU-SEN-204", "IoT Cold-Chain Sensor Kit", "Electronics", 2100, 220, 700, 145.0),
-        ("HUB-CHI", "SKU-BAT-310", "Lithium Fleet Battery Pack", "Power", 430, 140, 500, 680.0),  # Low stock
-        ("HUB-CHI", "SKU-VAL-408", "Pneumatic Flow Valve", "Components", 2850, 390, 650, 95.0),
-        ("HUB-CHI", "SKU-PKG-512", "Smart RFID Pallet Tag (100x)", "Packaging", 2700, 210, 750, 62.0),
-        # HUB-ATL
-        ("HUB-ATL", "SKU-IND-101", "Industrial Servo Controller", "Automation", 1420, 210, 600, 420.0),
-        ("HUB-ATL", "SKU-SEN-204", "IoT Cold-Chain Sensor Kit", "Electronics", 1780, 260, 650, 145.0),
-        ("HUB-ATL", "SKU-BAT-310", "Lithium Fleet Battery Pack", "Power", 1310, 180, 450, 680.0),
-        ("HUB-ATL", "SKU-VAL-408", "Pneumatic Flow Valve", "Components", 540, 120, 650, 95.0),  # Low stock
-        ("HUB-ATL", "SKU-PKG-512", "Smart RFID Pallet Tag (100x)", "Packaging", 2150, 300, 700, 62.0),
-        # HUB-EWR
-        ("HUB-EWR", "SKU-IND-101", "Industrial Servo Controller", "Automation", 720, 290, 800, 420.0),  # Low stock
-        ("HUB-EWR", "SKU-SEN-204", "IoT Cold-Chain Sensor Kit", "Electronics", 2420, 380, 750, 145.0),
-        ("HUB-EWR", "SKU-BAT-310", "Lithium Fleet Battery Pack", "Power", 1980, 240, 600, 680.0),
-        ("HUB-EWR", "SKU-VAL-408", "Pneumatic Flow Valve", "Components", 2640, 410, 700, 95.0),
-        ("HUB-EWR", "SKU-PKG-512", "Smart RFID Pallet Tag (100x)", "Packaging", 3320, 490, 850, 62.0),
+        # SCR-01
+        ("HUB-SCR", "DM-CPY-20", "20lb Multipurpose Copy Paper (Cases)", "Copy Paper", 3200, 420, 800, 42.0),
+        ("HUB-SCR", "DM-GLS-85", "8.5x11 Glossy Presentation Reams", "Specialty", 2400, 310, 700, 68.0),
+        ("HUB-SCR", "DM-CRD-110", "Heavyweight Recycled Cardstock", "Cardstock", 2150, 290, 600, 84.0),
+        ("HUB-SCR", "DM-LGL-14", "Legal Ledger Paper Rolls", "Ledger", 2800, 250, 650, 56.0),
+        ("HUB-SCR", "DM-LBL-500", "Thermal Shipping Label Packs", "Packaging", 3400, 380, 900, 34.0),
+        # NYC-02
+        ("HUB-NYC", "DM-CPY-20", "20lb Multipurpose Copy Paper (Cases)", "Copy Paper", 710, 240, 900, 42.0),  # Low stock
+        ("HUB-NYC", "DM-GLS-85", "8.5x11 Glossy Presentation Reams", "Specialty", 2300, 390, 700, 68.0),
+        ("HUB-NYC", "DM-CRD-110", "Heavyweight Recycled Cardstock", "Cardstock", 1950, 210, 600, 84.0),
+        ("HUB-NYC", "DM-LGL-14", "Legal Ledger Paper Rolls", "Ledger", 2100, 320, 650, 56.0),
+        ("HUB-NYC", "DM-LBL-500", "Thermal Shipping Label Packs", "Packaging", 2650, 400, 800, 34.0),
+        # STM-03
+        ("HUB-STM", "DM-CPY-20", "20lb Multipurpose Copy Paper (Cases)", "Copy Paper", 1850, 280, 700, 42.0),
+        ("HUB-STM", "DM-GLS-85", "8.5x11 Glossy Presentation Reams", "Specialty", 540, 180, 650, 68.0),  # Low stock
+        ("HUB-STM", "DM-CRD-110", "Heavyweight Recycled Cardstock", "Cardstock", 1600, 220, 550, 84.0),
+        ("HUB-STM", "DM-LGL-14", "Legal Ledger Paper Rolls", "Ledger", 1920, 190, 600, 56.0),
+        ("HUB-STM", "DM-LBL-500", "Thermal Shipping Label Packs", "Packaging", 2240, 250, 750, 34.0),
+        # UTC-04
+        ("HUB-UTC", "DM-CPY-20", "20lb Multipurpose Copy Paper (Cases)", "Copy Paper", 2100, 220, 700, 42.0),
+        ("HUB-UTC", "DM-GLS-85", "8.5x11 Glossy Presentation Reams", "Specialty", 1740, 260, 600, 68.0),
+        ("HUB-UTC", "DM-CRD-110", "Heavyweight Recycled Cardstock", "Cardstock", 480, 140, 550, 84.0),  # Low stock
+        ("HUB-UTC", "DM-LGL-14", "Legal Ledger Paper Rolls", "Ledger", 1890, 200, 600, 56.0),
+        ("HUB-UTC", "DM-LBL-500", "Thermal Shipping Label Packs", "Packaging", 2050, 210, 700, 34.0),
+        # BUF-05
+        ("HUB-BUF", "DM-CPY-20", "20lb Multipurpose Copy Paper (Cases)", "Copy Paper", 2680, 340, 800, 42.0),
+        ("HUB-BUF", "DM-GLS-85", "8.5x11 Glossy Presentation Reams", "Specialty", 1980, 240, 650, 68.0),
+        ("HUB-BUF", "DM-CRD-110", "Heavyweight Recycled Cardstock", "Cardstock", 1820, 210, 550, 84.0),
+        ("HUB-BUF", "DM-LGL-14", "Legal Ledger Paper Rolls", "Ledger", 520, 160, 650, 56.0),  # Low stock
+        ("HUB-BUF", "DM-LBL-500", "Thermal Shipping Label Packs", "Packaging", 2950, 320, 850, 34.0),
     ]
     conn.executemany(
         """
@@ -216,99 +225,99 @@ def _seed_data(conn: sqlite3.Connection) -> None:
 
     def mk_checkpoints(origin: str, dest: str, stage: str, delayed: bool) -> str:
         steps = [
-            {"label": f"Order Manifest Verified ({origin})", "done": True, "time": _utc_iso(-28)},
-            {"label": f"Departed Dock ({origin})", "done": stage != "Pending Dispatch", "time": _utc_iso(-22)},
+            {"label": f"Paper Manifest Signed ({origin})", "done": True, "time": _utc_iso(-24)},
+            {"label": f"Palletized & Departed ({origin})", "done": stage != "Pending Dispatch", "time": _utc_iso(-18)},
             {
-                "label": "Linehaul Corridor Transit",
+                "label": "I-81 / I-80 Corridor Transit",
                 "done": stage in ("Inspection / Hold", "Out for Delivery", "Delivered"),
-                "time": _utc_iso(-10),
+                "time": _utc_iso(-9),
             },
             {
-                "label": "Hub Gate & QA Scan" if not delayed else "Delay Hold / Reroute Check",
+                "label": "Moisture & Weight QA Check" if not delayed else "Delay Hold / Reroute Check",
                 "done": stage in ("Out for Delivery", "Delivered"),
-                "time": _utc_iso(-3),
+                "time": _utc_iso(-2),
             },
-            {"label": f"Arrived & Unloaded ({dest})", "done": stage == "Delivered", "time": _utc_iso(4)},
+            {"label": f"Dock Unloaded ({dest})", "done": stage == "Delivered", "time": _utc_iso(3)},
         ]
         return json.dumps(steps)
 
     shipments = [
         (
-            "SHP-9041", "CP-88241-LAX", "HUB-LA", "HUB-DAL", "Apex Freight Line", "Linehaul Truck",
-            "Critical", "In Transit", 0, 0.0, "", 62,
-            "Industrial Servo Controller (320 units)", 320, 4820,
-            _utc_iso(-18), _utc_iso(10), _utc_iso(10),
-            mk_checkpoints("LAX-01", "DAL-02", "In Transit", False),
+            "DM-4011", "TRK-SCR-8841", "HUB-SCR", "HUB-NYC", "Dunder Fleet Line", "Box Truck",
+            "Critical", "In Transit", 0, 0.0, "", 64,
+            "20lb Multipurpose Copy Paper (480 cases)", 480, 5200,
+            _utc_iso(-12), _utc_iso(5), _utc_iso(5),
+            mk_checkpoints("SCR-01", "NYC-02", "In Transit", False),
         ),
         (
-            "SHP-9042", "CP-88242-DAL", "HUB-DAL", "HUB-CHI", "Midwest Rail Express", "Intermodal Rail",
-            "High", "In Transit", 1, 5.5, "I-44 corridor severe crosswind advisory", 48,
-            "Lithium Fleet Battery Pack (180 units)", 180, 6150,
-            _utc_iso(-24), _utc_iso(6), _utc_iso(11.5),
-            mk_checkpoints("DAL-02", "ORD-03", "In Transit", True),
+            "DM-4012", "TRK-BUF-8842", "HUB-BUF", "HUB-SCR", "Keystone Freight", "Linehaul Truck",
+            "High", "In Transit", 1, 4.5, "I-90 snow squall slowing freight corridor", 48,
+            "Legal Ledger Paper Rolls (300 rolls)", 300, 4150,
+            _utc_iso(-18), _utc_iso(4), _utc_iso(8.5),
+            mk_checkpoints("BUF-05", "SCR-01", "In Transit", True),
         ),
         (
-            "SHP-9043", "CP-88243-CHI", "HUB-CHI", "HUB-EWR", "Velocity Air Cargo", "Air Freight",
-            "Critical", "Out for Delivery", 0, 0.0, "", 91,
-            "IoT Cold-Chain Sensor Kit (600 units)", 600, 1450,
-            _utc_iso(-14), _utc_iso(1.5), _utc_iso(1.2),
-            mk_checkpoints("ORD-03", "EWR-05", "Out for Delivery", False),
+            "DM-4013", "TRK-SCR-8843", "HUB-SCR", "HUB-STM", "Vance Refrigeration", "Climate Van",
+            "Critical", "Out for Delivery", 0, 0.0, "", 92,
+            "8.5x11 Glossy Presentation Reams (650 reams)", 650, 1980,
+            _utc_iso(-10), _utc_iso(1.2), _utc_iso(1.0),
+            mk_checkpoints("SCR-01", "STM-03", "Out for Delivery", False),
         ),
         (
-            "SHP-9044", "CP-88244-LA", "HUB-LA", "HUB-CHI", "TransCon Logistics", "Linehaul Truck",
-            "Standard", "Inspection / Hold", 1, 3.0, "Mandatory weigh-station & seal audit", 74,
-            "Pneumatic Flow Valve (450 units)", 450, 3290,
-            _utc_iso(-32), _utc_iso(4), _utc_iso(7),
-            mk_checkpoints("LAX-01", "ORD-03", "Inspection / Hold", True),
+            "DM-4014", "TRK-UTC-8844", "HUB-UTC", "HUB-NYC", "Empire Paper Express", "Linehaul Truck",
+            "Standard", "Inspection / Hold", 1, 2.5, "Weigh-station pallet wrap inspection", 75,
+            "Heavyweight Recycled Cardstock (360 pallets)", 360, 4890,
+            _utc_iso(-20), _utc_iso(3), _utc_iso(5.5),
+            mk_checkpoints("UTC-04", "NYC-02", "Inspection / Hold", True),
         ),
         (
-            "SHP-9045", "CP-88245-ATL", "HUB-ATL", "HUB-EWR", "EastCoast Direct", "Linehaul Truck",
-            "High", "In Transit", 0, 0.0, "", 55,
-            "Smart RFID Pallet Tag (800 packs)", 800, 2100,
-            _utc_iso(-11), _utc_iso(8), _utc_iso(8),
-            mk_checkpoints("ATL-04", "EWR-05", "In Transit", False),
+            "DM-4015", "TRK-NYC-8845", "HUB-NYC", "HUB-STM", "Metro Rapid Courier", "Box Truck",
+            "High", "In Transit", 0, 0.0, "", 58,
+            "Thermal Shipping Label Packs (900 packs)", 900, 1420,
+            _utc_iso(-6), _utc_iso(4), _utc_iso(4),
+            mk_checkpoints("NYC-02", "STM-03", "In Transit", False),
         ),
         (
-            "SHP-9046", "CP-88246-EWR", "HUB-EWR", "HUB-ATL", "Atlantic Carriers", "Linehaul Truck",
+            "DM-4016", "TRK-STM-8846", "HUB-STM", "HUB-UTC", "Northeast Rail Cargo", "Intermodal Rail",
             "Standard", "Pending Dispatch", 0, 0.0, "", 10,
-            "Pneumatic Flow Valve (380 units)", 380, 2890,
-            _utc_iso(-2), _utc_iso(24), _utc_iso(24),
-            mk_checkpoints("EWR-05", "ATL-04", "Pending Dispatch", False),
+            "20lb Multipurpose Copy Paper (400 cases)", 400, 4400,
+            _utc_iso(-1), _utc_iso(16), _utc_iso(16),
+            mk_checkpoints("STM-03", "UTC-04", "Pending Dispatch", False),
         ),
         (
-            "SHP-9047", "CP-88247-DAL", "HUB-DAL", "HUB-ATL", "Southern Star Fleet", "Refrigerated Van",
-            "High", "Out for Delivery", 0, 0.0, "", 88,
-            "IoT Cold-Chain Sensor Kit (240 units)", 240, 1120,
-            _utc_iso(-16), _utc_iso(2), _utc_iso(2),
-            mk_checkpoints("DAL-02", "ATL-04", "Out for Delivery", False),
+            "DM-4017", "TRK-BUF-8847", "HUB-BUF", "HUB-UTC", "Lakeside Carriers", "Box Truck",
+            "High", "Out for Delivery", 0, 0.0, "", 89,
+            "Heavyweight Recycled Cardstock (280 units)", 280, 3100,
+            _utc_iso(-14), _utc_iso(1.5), _utc_iso(1.5),
+            mk_checkpoints("BUF-05", "UTC-04", "Out for Delivery", False),
         ),
         (
-            "SHP-9048", "CP-88248-CHI", "HUB-CHI", "HUB-DAL", "Heartland Hauling", "Linehaul Truck",
+            "DM-4018", "TRK-SCR-8848", "HUB-SCR", "HUB-BUF", "Dunder Fleet Line", "Linehaul Truck",
             "Standard", "Delivered", 0, 0.0, "", 100,
-            "Industrial Servo Controller (150 units)", 150, 2400,
-            _utc_iso(-36), _utc_iso(-4), _utc_iso(-4.5),
-            mk_checkpoints("ORD-03", "DAL-02", "Delivered", False),
+            "20lb Multipurpose Copy Paper (520 cases)", 520, 5600,
+            _utc_iso(-28), _utc_iso(-3), _utc_iso(-3.4),
+            mk_checkpoints("SCR-01", "BUF-05", "Delivered", False),
         ),
         (
-            "SHP-9049", "CP-88249-LA", "HUB-LA", "HUB-ATL", "TransCon Logistics", "Intermodal Rail",
+            "DM-4019", "TRK-NYC-8849", "HUB-NYC", "HUB-BUF", "Empire Paper Express", "Intermodal Rail",
             "High", "Pending Dispatch", 0, 0.0, "", 12,
-            "Lithium Fleet Battery Pack (220 units)", 220, 7400,
-            _utc_iso(-1), _utc_iso(38), _utc_iso(38),
-            mk_checkpoints("LAX-01", "ATL-04", "Pending Dispatch", False),
+            "Legal Ledger Paper Rolls (340 rolls)", 340, 4650,
+            _utc_iso(-1), _utc_iso(22), _utc_iso(22),
+            mk_checkpoints("NYC-02", "BUF-05", "Pending Dispatch", False),
         ),
         (
-            "SHP-9050", "CP-88250-EWR", "HUB-EWR", "HUB-CHI", "Velocity Air Cargo", "Air Freight",
+            "DM-4020", "TRK-STM-8850", "HUB-STM", "HUB-NYC", "Metro Rapid Courier", "Box Truck",
             "Critical", "Delivered", 0, 0.0, "", 100,
-            "Industrial Servo Controller (200 units)", 200, 3100,
-            _utc_iso(-22), _utc_iso(-6), _utc_iso(-6.3),
-            mk_checkpoints("EWR-05", "ORD-03", "Delivered", False),
+            "8.5x11 Glossy Presentation Reams (420 reams)", 420, 1650,
+            _utc_iso(-18), _utc_iso(-4), _utc_iso(-4.2),
+            mk_checkpoints("STM-03", "NYC-02", "Delivered", False),
         ),
         (
-            "SHP-9051", "CP-88251-ATL", "HUB-ATL", "HUB-DAL", "Southern Star Fleet", "Linehaul Truck",
-            "Standard", "Inspection / Hold", 0, 0.0, "", 76,
-            "Smart RFID Pallet Tag (500 packs)", 500, 1650,
-            _utc_iso(-19), _utc_iso(5), _utc_iso(5),
-            mk_checkpoints("ATL-04", "DAL-02", "Inspection / Hold", False),
+            "DM-4021", "TRK-SCR-8851", "HUB-SCR", "HUB-UTC", "Keystone Freight", "Linehaul Truck",
+            "Standard", "Inspection / Hold", 0, 0.0, "", 78,
+            "Thermal Shipping Label Packs (700 packs)", 700, 1180,
+            _utc_iso(-15), _utc_iso(4), _utc_iso(4),
+            mk_checkpoints("SCR-01", "UTC-04", "Inspection / Hold", False),
         ),
     ]
 
@@ -325,10 +334,10 @@ def _seed_data(conn: sqlite3.Connection) -> None:
     )
 
     transfers = [
-        ("TRF-301", "HUB-LA", "HUB-EWR", "SKU-IND-101", "Industrial Servo Controller", 350, "In Transit", "Northeast stock below reorder threshold", "Hannah Kim", _utc_iso(-16), _utc_iso(-8)),
-        ("TRF-302", "HUB-LA", "HUB-DAL", "SKU-SEN-204", "IoT Cold-Chain Sensor Kit", 400, "Approved", "Replenish South Central cold-chain reserve", "Marcus Vance", _utc_iso(-10), _utc_iso(-4)),
-        ("TRF-303", "HUB-EWR", "HUB-CHI", "SKU-BAT-310", "Lithium Fleet Battery Pack", 250, "Requested", "Midwest fleet expansion demand spike", "Priya Nair", _utc_iso(-4), _utc_iso(-4)),
-        ("TRF-304", "HUB-CHI", "HUB-ATL", "SKU-VAL-408", "Pneumatic Flow Valve", 300, "Completed", "Southeast assembly line replenishment", "Devon Brooks", _utc_iso(-48), _utc_iso(-12)),
+        ("TRF-301", "HUB-SCR", "HUB-NYC", "DM-CPY-20", "20lb Multipurpose Copy Paper (Cases)", 450, "In Transit", "NYC Corporate HQ stock below reorder point", "David Wallace", _utc_iso(-14), _utc_iso(-6)),
+        ("TRF-302", "HUB-SCR", "HUB-STM", "DM-GLS-85", "8.5x11 Glossy Presentation Reams", 350, "Approved", "Stamford Q4 client presentation surge", "Karen Filippelli", _utc_iso(-8), _utc_iso(-3)),
+        ("TRF-303", "HUB-SCR", "HUB-UTC", "DM-CRD-110", "Heavyweight Recycled Cardstock", 300, "Requested", "Utica cardstock buffer replenishment", "Stanley Hudson", _utc_iso(-3), _utc_iso(-3)),
+        ("TRF-304", "HUB-SCR", "HUB-BUF", "DM-LGL-14", "Legal Ledger Paper Rolls", 280, "Completed", "Buffalo legal ledger emergency restock", "Michael Scott", _utc_iso(-36), _utc_iso(-10)),
     ]
     conn.executemany(
         """
@@ -340,20 +349,20 @@ def _seed_data(conn: sqlite3.Connection) -> None:
 
     today = datetime.now(timezone.utc).date()
     kpi_series = [
-        (38, 34, 93.4, 21.2, 4.1),
-        (42, 39, 94.1, 20.8, 4.2),
-        (45, 41, 92.8, 22.1, 4.3),
-        (41, 40, 95.2, 19.6, 4.4),
-        (49, 44, 91.5, 22.8, 4.2),
-        (53, 48, 93.9, 20.4, 4.5),
-        (47, 46, 96.1, 18.9, 4.6),
-        (52, 49, 95.4, 19.3, 4.7),
-        (56, 51, 94.2, 20.1, 4.6),
-        (58, 54, 95.8, 19.1, 4.8),
-        (61, 57, 94.9, 19.7, 4.9),
-        (55, 53, 96.4, 18.5, 5.0),
-        (63, 58, 93.1, 20.9, 4.8),
-        (67, 61, 94.6, 19.4, 5.1),
+        (36, 33, 92.8, 14.2, 4.3),
+        (41, 38, 93.6, 13.8, 4.4),
+        (44, 40, 91.9, 14.9, 4.2),
+        (39, 38, 95.1, 12.6, 4.5),
+        (48, 43, 90.8, 15.2, 4.4),
+        (52, 48, 93.4, 13.5, 4.6),
+        (46, 45, 96.0, 12.1, 4.8),
+        (51, 49, 95.2, 12.4, 4.9),
+        (55, 50, 93.8, 13.2, 4.7),
+        (57, 54, 95.5, 12.3, 5.0),
+        (60, 56, 94.7, 12.8, 5.1),
+        (54, 52, 96.2, 11.9, 5.2),
+        (62, 57, 92.9, 13.9, 5.0),
+        (66, 60, 94.4, 12.7, 5.3),
     ]
     kpi_rows = []
     for idx, (disp, deliv, otp, avg_t, turn) in enumerate(kpi_series):
@@ -369,9 +378,9 @@ def _seed_data(conn: sqlite3.Connection) -> None:
     )
 
     alerts = [
-        ("warning", "Weather Delay on DAL → ORD Corridor", "SHP-9042 delayed +5.5h due to I-44 crosswind advisory. Alternate rail slot available.", "SHP-9042", 0, _utc_iso(-3)),
-        ("info", "Seal Audit Hold at Midwest Gate", "SHP-9044 undergoing mandatory weigh-station & seal inspection (+3.0h).", "SHP-9044", 0, _utc_iso(-2)),
-        ("warning", "Low Stock Alert at EWR-05", "Industrial Servo Controller (SKU-IND-101) is below reorder point (720 / 800 min).", None, 0, _utc_iso(-1)),
+        ("warning", "Snow Squall on BUF → SCR Corridor", "DM-4012 delayed +4.5h on I-90 corridor. Alternate route dispatch ready.", "DM-4012", 0, _utc_iso(-3)),
+        ("info", "Weigh-Station Hold for DM-4014", "DM-4014 undergoing pallet-wrap audit (+2.5h) en route to NYC-02.", "DM-4014", 0, _utc_iso(-2)),
+        ("warning", "Low Paper Stock at NYC-02", "20lb Multipurpose Copy Paper (DM-CPY-20) below reorder threshold (710 / 900 cases).", None, 0, _utc_iso(-1)),
     ]
     conn.executemany(
         """
@@ -380,6 +389,16 @@ def _seed_data(conn: sqlite3.Connection) -> None:
         """,
         alerts,
     )
+
+    seed_events = [
+        ("info", "DM-4011", "DM-4011 (SCR-01 → NYC-02) GPS telemetry ping: 64% route completed"),
+        ("warning", "DM-4012", "DM-4012 flagged +4.5h snow squall delay near I-90 exit 42"),
+        ("success", "DM-4013", "DM-4013 (SCR-01 → STM-03) arrived at Stamford last-mile zone (92%)"),
+        ("info", "DM-4015", "DM-4015 cleared George Washington Bridge checkpoint on schedule"),
+    ]
+    for lvl, sid, msg in seed_events:
+        _log_event(conn, lvl, sid, msg)
+
     conn.commit()
 
 
@@ -391,10 +410,10 @@ def fetch_dashboard() -> dict[str, Any]:
         transfers = [dict(r) for r in conn.execute("SELECT * FROM transfers ORDER BY created_at DESC").fetchall()]
         kpi_daily = [dict(r) for r in conn.execute("SELECT * FROM kpi_daily ORDER BY day_index ASC").fetchall()]
         alerts = [dict(r) for r in conn.execute("SELECT * FROM alerts WHERE resolved = 0 ORDER BY id DESC").fetchall()]
+        events = [dict(r) for r in conn.execute("SELECT * FROM events ORDER BY id DESC LIMIT 18").fetchall()]
 
     hub_map = {h["id"]: h for h in hubs}
 
-    # Attach utilization per hub
     hub_totals: dict[str, int] = {h["id"]: 0 for h in hubs}
     low_stock_count = 0
     total_inventory_value = 0.0
@@ -450,6 +469,7 @@ def fetch_dashboard() -> dict[str, Any]:
         "transfers": transfers,
         "kpi_daily": kpi_daily,
         "alerts": alerts,
+        "events": events,
     }
 
 
@@ -459,31 +479,31 @@ def create_shipment(payload: dict[str, Any]) -> dict[str, Any]:
     if origin_id == dest_id:
         raise ValueError("Origin and destination hubs must be different.")
 
-    carrier = payload.get("carrier", "Apex Freight Line").strip() or "Apex Freight Line"
-    mode = payload.get("transport_mode", "Linehaul Truck").strip() or "Linehaul Truck"
+    carrier = payload.get("carrier", "Dunder Fleet Line").strip() or "Dunder Fleet Line"
+    mode = payload.get("transport_mode", "Box Truck").strip() or "Box Truck"
     priority = payload.get("priority", "Standard")
-    sku_summary = payload.get("sku_summary", "Mixed Pallet Cargo").strip() or "Mixed Pallet Cargo"
+    sku_summary = payload.get("sku_summary", "20lb Copy Paper Cases").strip() or "20lb Copy Paper Cases"
     total_units = max(1, int(payload.get("total_units", 100)))
-    weight_kg = max(10, int(payload.get("weight_kg", total_units * 12)))
-    eta_hours = max(4.0, float(payload.get("eta_hours", 18)))
+    weight_kg = max(10, int(payload.get("weight_kg", total_units * 10)))
+    eta_hours = max(2.0, float(payload.get("eta_hours", 12)))
 
     with get_connection() as conn:
         hubs = {r["id"]: dict(r) for r in conn.execute("SELECT * FROM hubs").fetchall()}
         if origin_id not in hubs or dest_id not in hubs:
             raise ValueError("Invalid origin or destination hub.")
 
-        count = conn.execute("SELECT COUNT(*) FROM shipments").fetchone()[0] + 9041 + 1
-        shp_id = f"SHP-{count}"
+        count = conn.execute("SELECT COUNT(*) FROM shipments").fetchone()[0] + 4011 + 1
+        shp_id = f"DM-{count}"
         origin_code = hubs[origin_id]["code"]
         dest_code = hubs[dest_id]["code"]
-        tracking = f"CP-{count * 9 + 7000}-{origin_code[:3]}"
+        tracking = f"TRK-{origin_code[:3]}-{count * 2 + 820}"
 
         checkpoints = [
-            {"label": f"Order Manifest Verified ({origin_code})", "done": True, "time": _utc_iso(0)},
-            {"label": f"Departed Dock ({origin_code})", "done": False, "time": _utc_iso(1)},
-            {"label": "Linehaul Corridor Transit", "done": False, "time": _utc_iso(eta_hours * 0.5)},
-            {"label": "Hub Gate & QA Scan", "done": False, "time": _utc_iso(eta_hours * 0.85)},
-            {"label": f"Arrived & Unloaded ({dest_code})", "done": False, "time": _utc_iso(eta_hours)},
+            {"label": f"Paper Manifest Signed ({origin_code})", "done": True, "time": _utc_iso(0)},
+            {"label": f"Palletized & Departed ({origin_code})", "done": False, "time": _utc_iso(1)},
+            {"label": "Corridor Transit", "done": False, "time": _utc_iso(eta_hours * 0.5)},
+            {"label": "Moisture & Weight QA Check", "done": False, "time": _utc_iso(eta_hours * 0.85)},
+            {"label": f"Dock Unloaded ({dest_code})", "done": False, "time": _utc_iso(eta_hours)},
         ]
 
         conn.execute(
@@ -501,6 +521,7 @@ def create_shipment(payload: dict[str, Any]) -> dict[str, Any]:
                 _utc_iso(0), _utc_iso(eta_hours), _utc_iso(eta_hours), json.dumps(checkpoints),
             ),
         )
+        _log_event(conn, "info", shp_id, f"Dispatched {shp_id} ({origin_code} → {dest_code}): {sku_summary}")
         conn.commit()
     return {"id": shp_id, "tracking_code": tracking}
 
@@ -541,19 +562,21 @@ def update_shipment(shipment_id: str, payload: dict[str, Any]) -> dict[str, Any]
                     delay_hours = 0.0
                     delay_reason = ""
                     conn.execute("UPDATE alerts SET resolved = 1 WHERE shipment_id = ?", (shipment_id,))
+                _log_event(conn, "success" if stage == "Delivered" else "info", shipment_id, f"{shipment_id} advanced to '{stage}' ({progress_pct}%)")
         elif action == "mitigate":
             is_delayed = 0
             delay_hours = 0.0
-            delay_reason = "Expedited via priority relay carrier"
+            delay_reason = "Rerouted via expedited paper courier"
             projected_eta = s["scheduled_eta"]
             progress_pct = min(95, max(progress_pct, 60))
             if stage == "Inspection / Hold":
                 stage = "Out for Delivery"
                 progress_pct = 88
             conn.execute("UPDATE alerts SET resolved = 1 WHERE shipment_id = ?", (shipment_id,))
+            _log_event(conn, "success", shipment_id, f"{shipment_id} delay mitigated — SLA restored via priority relay")
         elif action == "delay":
-            extra_hrs = float(payload.get("delay_hours", 4.5))
-            reason = payload.get("delay_reason", "Carrier route congestion")
+            extra_hrs = float(payload.get("delay_hours", 4.0))
+            reason = payload.get("delay_reason", "Corridor weather / traffic delay")
             is_delayed = 1
             delay_hours = round(delay_hours + extra_hrs, 1)
             delay_reason = reason
@@ -566,6 +589,12 @@ def update_shipment(shipment_id: str, payload: dict[str, Any]) -> dict[str, Any]
                 """,
                 (f"Delay Reported on {shipment_id}", f"{reason} (+{extra_hrs}h impact).", shipment_id, _utc_iso(0)),
             )
+            _log_event(conn, "warning", shipment_id, f"{shipment_id} flagged +{extra_hrs}h delay: {reason}")
+        elif action == "tick":
+            # Real-time telemetry pulse for active shipments
+            if stage != "Delivered" and progress_pct < 98:
+                progress_pct = min(98, progress_pct + 4)
+                _log_event(conn, "info", shipment_id, f"{shipment_id} GPS ping: {progress_pct}% corridor progress")
         elif "stage" in payload and payload["stage"] in PIPELINE_STAGES:
             stage = payload["stage"]
             idx = PIPELINE_STAGES.index(stage)
@@ -583,7 +612,27 @@ def update_shipment(shipment_id: str, payload: dict[str, Any]) -> dict[str, Any]
             (stage, is_delayed, delay_hours, delay_reason, progress_pct, projected_eta, json.dumps(checkpoints), shipment_id),
         )
         conn.commit()
-    return {"id": shipment_id, "stage": stage, "is_delayed": is_delayed}
+    return {"id": shipment_id, "stage": stage, "is_delayed": is_delayed, "progress_pct": progress_pct}
+
+
+def pulse_live_telemetry() -> dict[str, Any]:
+    """Advances GPS telemetry on one active in-transit shipment for real-time demo."""
+    with get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT id, progress_pct, stage FROM shipments
+            WHERE stage IN ('In Transit', 'Out for Delivery') AND progress_pct < 98
+            ORDER BY progress_pct ASC LIMIT 1
+            """
+        ).fetchone()
+        if not row:
+            return {"updated": None}
+        sid = row["id"]
+        new_pct = min(98, row["progress_pct"] + 5)
+        conn.execute("UPDATE shipments SET progress_pct = ? WHERE id = ?", (new_pct, sid))
+        _log_event(conn, "info", sid, f"Live GPS telemetry update: {sid} now at {new_pct}% route completion")
+        conn.commit()
+        return {"updated": sid, "progress_pct": new_pct}
 
 
 def create_transfer(payload: dict[str, Any]) -> dict[str, Any]:
@@ -591,7 +640,7 @@ def create_transfer(payload: dict[str, Any]) -> dict[str, Any]:
     to_hub = payload["to_hub_id"]
     sku = payload["sku"]
     qty = int(payload["quantity"])
-    reason = payload.get("reason", "Regional stock rebalancing").strip() or "Regional stock rebalancing"
+    reason = payload.get("reason", "Regional paper stock rebalancing").strip() or "Regional paper stock rebalancing"
 
     if from_hub == to_hub:
         raise ValueError("Source and destination hubs must be different.")
@@ -616,7 +665,6 @@ def create_transfer(payload: dict[str, Any]) -> dict[str, Any]:
         trf_id = f"TRF-{count}"
         now = _utc_iso(0)
 
-        # Reserve stock on creation
         conn.execute(
             "UPDATE inventory SET qty_reserved = qty_reserved + ? WHERE hub_id = ? AND sku = ?",
             (qty, from_hub, sku),
@@ -628,6 +676,7 @@ def create_transfer(payload: dict[str, Any]) -> dict[str, Any]:
             """,
             (trf_id, from_hub, to_hub, sku, src_item["name"], qty, reason, dest_hub["manager"], now, now),
         )
+        _log_event(conn, "info", None, f"Created transfer {trf_id}: {qty}x {sku} ({from_hub} → {to_hub})")
         conn.commit()
     return {"id": trf_id, "status": "Requested"}
 
@@ -645,7 +694,6 @@ def advance_transfer(transfer_id: str) -> dict[str, Any]:
 
         next_status = order[idx + 1]
         if next_status == "Completed":
-            # Move reserved stock from source to destination
             conn.execute(
                 """
                 UPDATE inventory
@@ -668,6 +716,7 @@ def advance_transfer(transfer_id: str) -> dict[str, Any]:
             "UPDATE transfers SET status = ?, updated_at = ? WHERE id = ?",
             (next_status, _utc_iso(0), transfer_id),
         )
+        _log_event(conn, "success" if next_status == "Completed" else "info", None, f"Transfer {transfer_id} moved to '{next_status}'")
         conn.commit()
     return {"id": transfer_id, "status": next_status}
 
@@ -685,8 +734,8 @@ def simulate_disruption() -> dict[str, Any]:
             raise ValueError("All active shipments are already delayed or delivered. Reset demo to simulate again.")
 
         s = dict(candidate)
-        delay_hrs = 6.5
-        reason = "Port/corridor bottleneck detected by live telemetry"
+        delay_hrs = 5.5
+        reason = "Dunder Mifflin truck breakdown / corridor bottleneck"
         new_eta = (datetime.fromisoformat(s["projected_eta"]) + timedelta(hours=delay_hrs)).isoformat()
         checkpoints = json.loads(s["checkpoints_json"])
         for cp in checkpoints:
@@ -708,11 +757,12 @@ def simulate_disruption() -> dict[str, Any]:
             VALUES ('critical', ?, ?, ?, 0, ?)
             """,
             (
-                f"Disruption Alert: {s['id']} ({s['origin_hub_id']} → {s['dest_hub_id']})",
+                f"Paper Supply Disruption: {s['id']} ({s['origin_hub_id']} → {s['dest_hub_id']})",
                 f"{reason}. Projected +{delay_hrs}h SLA breach unless rerouted.",
                 s["id"],
                 _utc_iso(0),
             ),
         )
+        _log_event(conn, "warning", s["id"], f"DISRUPTION ALERT: {s['id']} delayed +{delay_hrs}h ({reason})")
         conn.commit()
     return {"affected_shipment_id": s["id"], "delay_hours": delay_hrs}
