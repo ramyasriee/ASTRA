@@ -1,5 +1,6 @@
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
@@ -48,7 +49,17 @@ def make_engine(database_url: str) -> AsyncEngine:
     if not is_sqlite:
         kwargs["pool_size"] = 10
         kwargs["max_overflow"] = 10
-    return create_async_engine(url, **kwargs)
+    engine = create_async_engine(url, **kwargs)
+    if is_sqlite:
+
+        @event.listens_for(engine.sync_engine, "connect")
+        def _enable_sqlite_foreign_keys(dbapi_connection: object, _connection_record: object) -> None:
+            # Match Postgres FK enforcement locally so insert ordering bugs surface in tests.
+            cursor = dbapi_connection.cursor()  # type: ignore[attr-defined]
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+
+    return engine
 
 
 def make_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

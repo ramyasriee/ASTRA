@@ -320,6 +320,12 @@ export function DashboardPage() {
         </div>
       )}
 
+      {feedback?.startsWith('Error:') && (
+        <div className="border-b border-red-300 bg-red-100 px-5 py-1.5 text-xs font-semibold text-red-900">
+          {feedback}
+        </div>
+      )}
+
       {activeTab === 'dispatch' ? (
         <main className="grid min-h-0 flex-1 grid-cols-1 gap-4 p-4 lg:grid-cols-12">
           <div className="flex min-h-0 flex-col gap-3 lg:col-span-8">

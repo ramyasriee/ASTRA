@@ -337,6 +337,9 @@ async def dispatch_restock_order(
             value=est_cost,
         )
     )
+    # Flush in FK dependency order so Postgres enforces valid references
+    # (SQLite does not enforce FKs by default, which hid this ordering bug).
+    await session.flush()
     session.add(
         Promise(
             id=prm_id,
@@ -359,6 +362,7 @@ async def dispatch_restock_order(
         last_event_at=now,
     )
     session.add(shipment)
+    await session.flush()
     session.add(
         Event(
             event_id=str(uuid.uuid4()),
