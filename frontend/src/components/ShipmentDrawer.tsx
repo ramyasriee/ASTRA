@@ -31,6 +31,7 @@ export function ShipmentDrawer({ shipmentId, liveShipment, linkedInventoryItem, 
       setDetail(null)
       return
     }
+    if (detail?.shipment.id === shipmentId && !liveShipment?.last_event_at) return
     let cancelled = false
     setLoading(true)
     fetchShipmentDetail(shipmentId).then((result) => {
