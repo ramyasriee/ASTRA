@@ -624,7 +624,6 @@ async def reset_demo_data(session: AsyncSession) -> None:
         await session.execute(delete(ShipmentInventoryLink))
         await session.execute(delete(DemandHistory).where(DemandHistory.hub_id.in_(seeded_hub_ids)))
         await session.execute(delete(InventoryItem).where(InventoryItem.hub_id.in_(seeded_hub_ids)))
-        await session.execute(delete(HubState).where(HubState.hub_id.in_(seeded_hub_ids)))
         await session.execute(delete(SupplierStatus))
         await session.execute(delete(AgentControlState))
         await session.execute(delete(Event))
@@ -635,6 +634,12 @@ async def reset_demo_data(session: AsyncSession) -> None:
     seeded_hubs = (
         await session.execute(select(Hub).where(Hub.id.in_(seeded_hub_ids)))
     ).scalars().all()
+    seeded_hub_states = (
+        await session.execute(select(HubState).where(HubState.hub_id.in_(seeded_hub_ids)))
+    ).scalars().all()
+    for state in seeded_hub_states:
+        state.active = True
+        state.updated_at = utc_now()
     seeded_suppliers = (
         await session.execute(select(Supplier).where(Supplier.id.in_(seeded_supplier_ids)))
     ).scalars().all()

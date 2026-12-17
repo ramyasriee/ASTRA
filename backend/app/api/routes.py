@@ -313,7 +313,7 @@ async def create_operator_hub(
             await broadcast_inventory(request.app.state.ws_manager, session, request.app.state.settings)
     except HubConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return HubOut(**{field: getattr(hub, field) for field in ("id", "name", "region", "lat", "lng")}, custom=True, can_delete=True)
+    return HubOut(**{field: getattr(hub, field) for field in ("id", "name", "region", "lat", "lng")}, custom=True, can_delete=False)
 
 
 @router.patch("/api/hubs/{hub_id}", response_model=HubOut)

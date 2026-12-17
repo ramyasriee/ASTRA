@@ -4,6 +4,8 @@ from sqlalchemy import select
 
 from app.main import create_app
 from app.models.tables import DemandHistory, HubState, InventoryItem, utc_now
+from app.services.seed import reset_demo_data
+
 
 
 NEW_HUB = {
@@ -30,6 +32,7 @@ async def test_hub_lifecycle_burn_pause_reactivate_and_reset(tmp_path):
             assert created.status_code == 201, created.text
             assert created.json()["custom"] is True
             assert created.json()["active"] is True
+            assert created.json()["can_delete"] is False
 
             dashboard = (await client.get("/api/inventory")).json()
             assert len(dashboard["hubs"]) == 6
@@ -130,6 +133,24 @@ async def test_hub_delete_guards_and_unused_custom_delete(tmp_path):
             blocked = await client.delete(f"/api/hubs/{NEW_HUB['id']}", params={"cascade": True})
             assert blocked.status_code == 409
             assert "shipment" in blocked.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_reset_restores_seed_hub_active_state_and_keeps_custom_history(tmp_path):
+    app = create_app(database_url=f"sqlite+aiosqlite:///{tmp_path / 'reset_hub_active.db'}", start_background_tasks=False)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            assert (await client.patch("/api/hubs/HUB-ECITY", json={"active": False})).status_code == 200
+            assert (await client.post("/api/hubs", json=NEW_HUB)).status_code == 201
+            async with app.state.session_factory() as session:
+                session.add(DemandHistory(hub_id=NEW_HUB["id"], sku_id="SKU-COPY-20", day_index=2, units_consumed=9, recorded_date=utc_now()))
+                await session.commit()
+                await reset_demo_data(session)
+                assert (await session.get(HubState, "HUB-ECITY")).active is True
+                assert (await session.get(HubState, NEW_HUB["id"])).active is True
+                assert (await session.get(InventoryItem, f"{NEW_HUB['id']}:SKU-COPY-20")) is not None
+                assert (await session.execute(select(DemandHistory).where(DemandHistory.hub_id == NEW_HUB["id"]))).scalar_one().units_consumed == 9
 
 
 @pytest.mark.asyncio

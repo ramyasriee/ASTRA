@@ -112,8 +112,8 @@ export function InventoryPredictorView({
                 onChange={(e) => onHubFilterChange(e.target.value)}
                 className="rounded border border-[#B99E6B] bg-[#F6F1E7] px-2 py-1 font-mono text-[11px] font-bold text-[#1E1B18]"
               >
-                <option value="all">All Hubs ({inventory.hubs.length})</option>
-                {inventory.hubs.map((h) => (
+                <option value="all">All Active Hubs ({inventory.hubs.filter((h) => h.active !== false).length})</option>
+                {inventory.hubs.filter((h) => h.active !== false).map((h) => (
                   <option key={h.id} value={h.id}>
                     {h.name}
                   </option>
