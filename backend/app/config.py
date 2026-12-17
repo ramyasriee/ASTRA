@@ -9,12 +9,28 @@ class Settings(BaseSettings):
     )
 
     database_url: str = "sqlite+aiosqlite:///./papertrail.db"
+    host: str = "127.0.0.1"
     port: int = 8000
+    simulator_base_url: str | None = None
+    cors_origins: str = (
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "http://localhost:4173,http://127.0.0.1:4173"
+    )
     silence_threshold_seconds: int = 15
     silence_check_interval_seconds: int = 3
     simulator_enabled: bool = True
     simulator_speed: float = 1.0
     simulator_tick_seconds: float = 1.5
+
+    @property
+    def resolved_simulator_base_url(self) -> str:
+        if self.simulator_base_url:
+            return self.simulator_base_url.rstrip("/")
+        return f"http://127.0.0.1:{self.port}"
+
+    @property
+    def parsed_cors_origins(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
 
 def get_settings() -> Settings:

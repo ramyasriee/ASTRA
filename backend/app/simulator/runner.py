@@ -14,6 +14,10 @@ from app.models.tables import Event, Order, Shipment, ensure_utc, utc_now
 logger = logging.getLogger(__name__)
 
 
+class ShipmentAlreadyDeliveredError(Exception):
+    pass
+
+
 def interpolate_route(route: list[list[float]], progress: float) -> tuple[float, float]:
     """Interpolate (lat, lng) along a multi-point route for progress in [0.0, 1.0]."""
     if not route:
@@ -54,6 +58,7 @@ class SimulatorRunner:
         self._silenced: set[str] = set()
         self._delayed_minutes: dict[str, int] = {}
         self._last_events: dict[str, dict[str, Any]] = {}
+        self._tick_count: int = 0
         self._running = False
 
     def set_transport(self, transport: httpx.AsyncBaseTransport | None) -> None:
@@ -69,6 +74,7 @@ class SimulatorRunner:
         self._silenced.clear()
         self._delayed_minutes.clear()
         self._last_events.clear()
+        self._tick_count = 0
 
     def set_speed(self, speed: float) -> None:
         self.speed = max(0.2, min(10.0, speed))
@@ -83,9 +89,6 @@ class SimulatorRunner:
         return resp.json()
 
     async def delay_shipment(self, shipment_id: str, delay_minutes: int = 90) -> dict[str, Any]:
-        self._delayed_minutes[shipment_id] = delay_minutes
-        self._silenced.discard(shipment_id)
-
         async with self._session_factory() as session:
             stmt = (
                 select(Shipment)
@@ -95,10 +98,15 @@ class SimulatorRunner:
             shipment = (await session.execute(stmt)).scalar_one_or_none()
             if shipment is None or shipment.order.promise is None:
                 raise KeyError(shipment_id)
+            if shipment.status == "delivered":
+                raise ShipmentAlreadyDeliveredError(shipment_id)
             due_at = ensure_utc(shipment.order.promise.due_at)
             assert due_at is not None
             new_eta = due_at + timedelta(minutes=delay_minutes)
             lat, lng = shipment.last_lat, shipment.last_lng
+
+        self._delayed_minutes[shipment_id] = delay_minutes
+        self._silenced.discard(shipment_id)
 
         event_body = {
             "event_id": str(uuid.uuid4()),
@@ -153,16 +161,26 @@ class SimulatorRunner:
             shipments = (await session.execute(stmt)).scalars().all()
 
         now = utc_now()
-        step_delta = 0.025 * self.speed
+        # ~6.25 minutes per full route at speed=1.0 (tick=1.5s, step_delta=0.004)
+        # plus staggered departure waves (0s, 24s, 48s, 72s, 96s) keeping active trucks >7.5m.
+        step_delta = 0.004 * self.speed
+        current_tick = self._tick_count
+        self._tick_count += 1
 
         for idx, shipment in enumerate(shipments):
             if shipment.id in self._silenced or shipment.status == "silent":
                 continue
 
-            # Stagger initial positions slightly on first tick so trucks are spread out
-            default_progress = min(0.05 + (idx % 6) * 0.06, 0.45)
-            prev_p = self._progress.get(shipment.id, default_progress)
-            next_p = min(1.0, prev_p + step_delta)
+            departure_tick = (idx % 5) * 16
+            if shipment.id not in self._progress:
+                initial_p = 0.04 + (idx // 5) * 0.04 if departure_tick == 0 else 0.0
+                self._progress[shipment.id] = initial_p
+
+            prev_p = self._progress[shipment.id]
+            if current_tick < departure_tick:
+                next_p = prev_p
+            else:
+                next_p = min(1.0, prev_p + step_delta)
             self._progress[shipment.id] = next_p
 
             lat, lng = interpolate_route(shipment.route, next_p)

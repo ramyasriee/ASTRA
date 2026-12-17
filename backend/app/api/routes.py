@@ -17,6 +17,7 @@ from app.services.ingestion import (
     list_shipments_dashboard,
 )
 from app.services.seed import reset_demo_and_broadcast
+from app.simulator.runner import ShipmentAlreadyDeliveredError
 
 router = APIRouter()
 
@@ -71,6 +72,11 @@ async def chaos_delay(shipment_id: str, request: Request) -> dict[str, object]:
         result = await simulator.delay_shipment(shipment_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=f"Shipment {shipment_id} not found") from exc
+    except ShipmentAlreadyDeliveredError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Shipment {shipment_id} is already delivered and cannot be delayed",
+        ) from exc
     return {"action": "delay", "shipment_id": shipment_id, "ingest_result": result}
 
 
@@ -81,9 +87,14 @@ async def chaos_silence(
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
     try:
-        await ensure_shipment_exists(session, shipment_id)
+        status = await ensure_shipment_exists(session, shipment_id)
     except ShipmentNotFoundError as exc:
         raise HTTPException(status_code=404, detail=f"Shipment {shipment_id} not found") from exc
+    if status == "delivered":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Shipment {shipment_id} is already delivered and cannot be silenced",
+        )
     request.app.state.simulator.silence_shipment(shipment_id)
     return {
         "action": "silence",

@@ -1,14 +1,36 @@
 import type { DashboardResponse, ShipmentDetailResponse } from './types'
 
-const API_BASE = (import.meta.env.VITE_API_URL as string | undefined) || 'http://localhost:8000'
-const WS_BASE = (import.meta.env.VITE_WS_URL as string | undefined) || 'ws://localhost:8000/ws/live'
+export function resolveApiBaseUrl(explicitApiUrl?: string): string {
+  const trimmed = explicitApiUrl?.trim()
+  if (trimmed) {
+    return trimmed.replace(/\/+$/, '')
+  }
+  if (typeof window !== 'undefined' && window.location?.hostname) {
+    return `${window.location.protocol}//${window.location.hostname}:8000`
+  }
+  return 'http://localhost:8000'
+}
+
+export function deriveWsUrl(apiBaseUrl: string, explicitWsUrl?: string): string {
+  const trimmedWs = explicitWsUrl?.trim()
+  if (trimmedWs) {
+    return trimmedWs
+  }
+  const normalizedApi = apiBaseUrl.replace(/\/+$/, '')
+  const wsOrigin = normalizedApi.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:')
+  return `${wsOrigin}/ws/live`
+}
+
+export function getApiBaseUrl(): string {
+  return resolveApiBaseUrl(import.meta.env.VITE_API_URL as string | undefined)
+}
 
 export function getWsUrl(): string {
-  return WS_BASE
+  return deriveWsUrl(getApiBaseUrl(), import.meta.env.VITE_WS_URL as string | undefined)
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${getApiBaseUrl()}${path}`, {
     headers: { 'Content-Type': 'application/json' },
     ...init,
   })

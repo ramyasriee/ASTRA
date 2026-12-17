@@ -78,10 +78,13 @@ def compute_kpis(shipments: list[ShipmentSummary]) -> DashboardKPIs:
     )
 
 
-async def ensure_shipment_exists(session: AsyncSession, shipment_id: str) -> None:
-    row = (await session.execute(select(Shipment.id).where(Shipment.id == shipment_id))).scalar_one_or_none()
-    if row is None:
+async def ensure_shipment_exists(session: AsyncSession, shipment_id: str) -> str:
+    status = (
+        await session.execute(select(Shipment.status).where(Shipment.id == shipment_id))
+    ).scalar_one_or_none()
+    if status is None:
         raise ShipmentNotFoundError(shipment_id)
+    return status
 
 
 async def list_shipments_dashboard(session: AsyncSession) -> DashboardResponse:
@@ -233,28 +236,42 @@ async def ingest_event(
     promise = shipment.order.promise
     assert promise is not None
 
-    if shipment.status != "delivered" or event_in.type == "delivered":
-        if parsed_lat is not None and parsed_lng is not None:
-            shipment.last_lat = parsed_lat
-            shipment.last_lng = parsed_lng
-        if parsed_eta is not None:
-            shipment.eta = parsed_eta
+    if shipment.status == "delivered":
+        await session.commit()
+        if ws_manager is not None:
+            await ws_manager.broadcast_json(
+                {
+                    "type": "event_recorded",
+                    "simulated": True,
+                    "shipment_id": shipment.id,
+                }
+            )
+        return EventIngestResult(
+            status="ignored_delivered",
+            applied=False,
+            shipment_id=shipment.id,
+            shipment_status="delivered",
+        )
 
-        shipment.last_event_at = occurred_at
+    if parsed_lat is not None and parsed_lng is not None:
+        shipment.last_lat = parsed_lat
+        shipment.last_lng = parsed_lng
+    if parsed_eta is not None:
+        shipment.eta = parsed_eta
 
-        due_at = ensure_utc(promise.due_at)
-        current_eta = ensure_utc(shipment.eta)
-        assert due_at is not None and current_eta is not None
+    shipment.last_event_at = occurred_at
 
-        if event_in.type == "delivered" or payload.get("delivered") is True:
-            shipment.status = "delivered"
-        elif current_eta > due_at:
-            shipment.status = "at_risk"
-        else:
-            shipment.status = "on_time"
-        promise.status = shipment.status
+    due_at = ensure_utc(promise.due_at)
+    current_eta = ensure_utc(shipment.eta)
+    assert due_at is not None and current_eta is not None
+
+    if event_in.type == "delivered" or payload.get("delivered") is True:
+        shipment.status = "delivered"
+    elif current_eta > due_at:
+        shipment.status = "at_risk"
     else:
-        shipment.last_event_at = occurred_at
+        shipment.status = "on_time"
+    promise.status = shipment.status
 
     await session.commit()
 

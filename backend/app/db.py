@@ -1,3 +1,5 @@
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
@@ -6,18 +8,37 @@ class Base(DeclarativeBase):
     pass
 
 
-def normalize_db_url(url: str) -> str:
+def normalize_db_url(url: str) -> tuple[str, dict[str, object]]:
+    """Normalize Postgres/SQLite URLs for async drivers and extract asyncpg SSL args."""
     if url.startswith("postgres://"):
-        return url.replace("postgres://", "postgresql+asyncpg://", 1)
-    if url.startswith("postgresql://") and "+asyncpg" not in url:
-        return url.replace("postgresql://", "postgresql+asyncpg://", 1)
-    return url
+        url = url.replace("postgres://", "postgresql+asyncpg://", 1)
+    elif url.startswith("postgresql://") and "+asyncpg" not in url:
+        url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
+
+    if url.startswith("sqlite"):
+        return url, {"check_same_thread": False}
+
+    parsed = urlparse(url)
+    query = parse_qs(parsed.query, keep_blank_values=True)
+    connect_args: dict[str, object] = {}
+    if "sslmode" in query:
+        ssl_mode = query.pop("sslmode")[0]
+        if ssl_mode and ssl_mode != "disable":
+            connect_args["ssl"] = ssl_mode
+    cleaned_query = urlencode({k: v[0] for k, v in query.items()})
+    normalized = urlunparse(parsed._replace(query=cleaned_query))
+    return normalized, connect_args
 
 
 def make_engine(database_url: str) -> AsyncEngine:
-    url = normalize_db_url(database_url)
-    connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-    return create_async_engine(url, echo=False, connect_args=connect_args)
+    url, connect_args = normalize_db_url(database_url)
+    is_sqlite = url.startswith("sqlite")
+    return create_async_engine(
+        url,
+        echo=False,
+        connect_args=connect_args,
+        pool_pre_ping=not is_sqlite,
+    )
 
 
 def make_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

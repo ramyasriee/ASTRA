@@ -30,10 +30,12 @@ export function DashboardPage() {
   const [feedback, setFeedback] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  // Keep Chaos target valid if shipments load or reset
+  // Keep Chaos target valid when shipments load or reset
   useEffect(() => {
-    if (shipments.length > 0 && !shipments.some((s) => s.id === chaosTargetId)) {
-      setChaosTargetId(shipments[0].id)
+    if (shipments.length === 0) return
+    if (!shipments.some((s) => s.id === chaosTargetId)) {
+      const firstActive = shipments.find((s) => s.status !== 'delivered') ?? shipments[0]
+      setChaosTargetId(firstActive.id)
     }
   }, [shipments, chaosTargetId])
 
@@ -67,6 +69,7 @@ export function DashboardPage() {
     void runAction('Demo reset', async () => {
       const res = await chaosReset()
       await refreshFullState()
+      setChaosTargetId('SHP-101')
       return res
     })
 

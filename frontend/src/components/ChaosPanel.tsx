@@ -28,6 +28,9 @@ export function ChaosPanel({
   feedback,
   busy,
 }: ChaosPanelProps) {
+  const targetShipment = shipments.find((s) => s.id === targetId)
+  const isTargetDelivered = targetShipment?.status === 'delivered'
+
   return (
     <section className="manila-card rounded-lg p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -51,18 +54,20 @@ export function ChaosPanel({
 
           <button
             type="button"
-            disabled={!targetId || busy}
+            disabled={!targetId || busy || isTargetDelivered}
             onClick={() => onDelay(targetId)}
-            className="flex cursor-pointer items-center gap-1.5 rounded border border-red-800 bg-red-700 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-red-800 disabled:opacity-50"
+            title={isTargetDelivered ? 'Delivered shipments cannot be delayed' : undefined}
+            className="flex cursor-pointer items-center gap-1.5 rounded border border-red-800 bg-red-700 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Zap className="h-3.5 w-3.5" /> Delay Truck
           </button>
 
           <button
             type="button"
-            disabled={!targetId || busy}
+            disabled={!targetId || busy || isTargetDelivered}
             onClick={() => onSilence(targetId)}
-            className="flex cursor-pointer items-center gap-1.5 rounded border border-amber-800 bg-amber-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-amber-700 disabled:opacity-50"
+            title={isTargetDelivered ? 'Delivered shipments cannot be silenced' : undefined}
+            className="flex cursor-pointer items-center gap-1.5 rounded border border-amber-800 bg-amber-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Radio className="h-3.5 w-3.5" /> Silence Truck
           </button>
