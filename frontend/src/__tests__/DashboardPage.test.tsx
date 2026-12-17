@@ -104,6 +104,7 @@ describe('DashboardPage Control Room', () => {
 
   beforeEach(() => {
     MockWebSocket.instances = []
+    ;(globalThis as unknown as { __mapFlyToCalls?: unknown[] }).__mapFlyToCalls = []
     vi.stubGlobal('WebSocket', MockWebSocket)
 
     fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -233,5 +234,40 @@ describe('DashboardPage Control Room', () => {
     fetchMock.mockImplementationOnce(async () => new Response('Server down', { status: 500 }))
     render(<DashboardPage />)
     expect(await screen.findByText(/Backend unreachable/i)).toBeInTheDocument()
+  })
+
+  it('redirects map on shipment search and filters both list and map with toggle buttons', async () => {
+    const user = userEvent.setup()
+    render(<DashboardPage />)
+
+    expect(await screen.findByText('100.0%')).toBeInTheDocument()
+    // Both markers present initially on map
+    expect(screen.getByLabelText('Shipment SHP-101')).toBeInTheDocument()
+    expect(screen.getByLabelText('Shipment SHP-102')).toBeInTheDocument()
+
+    // Filter toggle buttons show counts and filter both list & map markers
+    await user.click(screen.getByRole('button', { name: 'Delivered (1)' }))
+    expect(screen.queryByLabelText('Shipment SHP-101')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Shipment SHP-102')).toBeInTheDocument()
+    expect(screen.queryByText('Koramangala Tech Press')).not.toBeInTheDocument()
+    expect(screen.getByText('Whitefield IT Park Print Center')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'On Time (1)' }))
+    expect(screen.getByLabelText('Shipment SHP-101')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Shipment SHP-102')).not.toBeInTheDocument()
+
+    // Searching a specific shipment number switches back if needed and flies map to that truck
+    const searchInput = screen.getByLabelText('Search shipment')
+    await user.type(searchInput, 'SHP-102')
+    expect(screen.getByLabelText('Shipment SHP-102')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Shipment SHP-101')).not.toBeInTheDocument()
+
+    const flyCalls = (globalThis as unknown as { __mapFlyToCalls: Array<{ center: [number, number]; zoom: number }> }).__mapFlyToCalls
+    expect(flyCalls.some((c) => c.center[0] === 77.5197 && c.center[1] === 13.0285 && c.zoom >= 11)).toBe(true)
+
+    // Clearing search restores all markers and resets map view
+    await user.click(screen.getByLabelText('Clear search'))
+    expect(screen.getByLabelText('Shipment SHP-101')).toBeInTheDocument()
+    expect(screen.getByLabelText('Shipment SHP-102')).toBeInTheDocument()
   })
 })

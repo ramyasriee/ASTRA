@@ -40,6 +40,8 @@ export function ChaosPanel({
           </span>
 
           <select
+            id="chaos-target-select"
+            name="chaosTarget"
             aria-label="Target shipment"
             value={targetId}
             onChange={(e) => onTargetChange(e.target.value)}
@@ -95,6 +97,8 @@ export function ChaosPanel({
           <Gauge className="h-3.5 w-3.5" />
           <span className="font-mono">Speed {speed.toFixed(1)}x</span>
           <input
+            id="simulator-speed-range"
+            name="simulatorSpeed"
             type="range"
             min={0.5}
             max={5}

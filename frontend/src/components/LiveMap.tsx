@@ -1,13 +1,25 @@
 import { useCallback, useEffect, useRef } from 'react'
+import { LocateFixed } from 'lucide-react'
 import maplibregl from 'maplibre-gl'
 import { STATUS_META } from '../lib/statusMeta'
 import type { ShipmentSummary } from '../lib/types'
 
+export interface MapFocusRequest {
+  id: string
+  seq: number
+}
+
 interface LiveMapProps {
   shipments: ShipmentSummary[]
   selectedId: string | null
+  focusRequest: MapFocusRequest | null
+  resetViewSeq: number
   onSelect: (id: string) => void
+  onResetView: () => void
 }
+
+const DEFAULT_CENTER: [number, number] = [77.45, 12.97]
+const DEFAULT_ZOOM = 8.6
 
 const CARTO_API_KEY = (import.meta.env.VITE_CARTO_API_KEY as string | undefined)?.trim()
 
@@ -36,7 +48,14 @@ const DARK_RASTER_STYLE: maplibregl.StyleSpecification = {
   ],
 }
 
-export function LiveMap({ shipments, selectedId, onSelect }: LiveMapProps) {
+export function LiveMap({
+  shipments,
+  selectedId,
+  focusRequest,
+  resetViewSeq,
+  onSelect,
+  onResetView,
+}: LiveMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const mapLoadedRef = useRef(false)
@@ -82,8 +101,8 @@ export function LiveMap({ shipments, selectedId, onSelect }: LiveMapProps) {
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: initialStyle,
-      center: [77.45, 12.97],
-      zoom: 8.6,
+      center: DEFAULT_CENTER,
+      zoom: DEFAULT_ZOOM,
     })
 
     let fellBackToRaster = false
@@ -126,6 +145,31 @@ export function LiveMap({ shipments, selectedId, onSelect }: LiveMapProps) {
       mapRef.current = null
     }
   }, [syncRouteLines])
+
+  // Fly map camera to requested truck once per focusRequest seq
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !focusRequest) return
+    const target = shipmentsRef.current.find((s) => s.id === focusRequest.id)
+    if (!target) return
+
+    map.flyTo({
+      center: [target.last_lng, target.last_lat],
+      zoom: 11.8,
+      duration: 850,
+    })
+  }, [focusRequest])
+
+  // Reset map viewport when requested
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || resetViewSeq === 0) return
+    map.flyTo({
+      center: DEFAULT_CENTER,
+      zoom: DEFAULT_ZOOM,
+      duration: 700,
+    })
+  }, [resetViewSeq])
 
   // Sync routes & truck markers whenever shipments or selectedId changes
   useEffect(() => {
@@ -177,8 +221,10 @@ export function LiveMap({ shipments, selectedId, onSelect }: LiveMapProps) {
       const dot = el.querySelector('.marker-dot') as HTMLElement | null
       if (dot) {
         dot.style.background = color
-        dot.style.transform = isSelected ? 'scale(1.35)' : 'scale(1)'
-        dot.style.boxShadow = isSelected ? '0 0 0 4px rgba(246,241,231,0.45)' : '0 2px 6px rgba(0,0,0,0.6)'
+        dot.style.transform = isSelected ? 'scale(1.45)' : 'scale(1)'
+        dot.style.boxShadow = isSelected
+          ? '0 0 0 5px rgba(246,241,231,0.55)'
+          : '0 2px 6px rgba(0,0,0,0.6)'
       }
     }
   }, [shipments, selectedId, syncRouteLines])
@@ -186,6 +232,13 @@ export function LiveMap({ shipments, selectedId, onSelect }: LiveMapProps) {
   return (
     <div className="relative h-full w-full overflow-hidden rounded-lg border-2 border-[#3A3128] bg-[#14171A] shadow-md">
       <div ref={containerRef} className="h-full w-full" />
+      <button
+        type="button"
+        onClick={onResetView}
+        className="absolute left-3 top-3 z-10 flex cursor-pointer items-center gap-1 rounded border border-[#5C5248] bg-[#1E1B18]/90 px-2.5 py-1.5 text-[11px] font-bold text-[#F6F1E7] shadow hover:bg-[#2F2A25]"
+      >
+        <LocateFixed className="h-3.5 w-3.5" /> Reset View
+      </button>
       <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-2 rounded bg-[#1E1B18]/85 px-2.5 py-1.5 text-[11px] font-medium text-[#F6F1E7] backdrop-blur-sm">
         {(Object.entries(STATUS_META) as [keyof typeof STATUS_META, (typeof STATUS_META)[keyof typeof STATUS_META]][]).map(
           ([key, meta]) => (

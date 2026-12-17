@@ -6,27 +6,15 @@ afterEach(() => {
   cleanup()
 })
 
-// MapLibre requires WebGL canvas APIs unavailable in jsdom; stub only MapLibre GL.
+// MapLibre requires WebGL canvas APIs unavailable in jsdom; stub MapLibre GL while
+// still mounting/unmounting Marker elements into the map container DOM for test assertions.
 vi.mock('maplibre-gl', () => {
-  class MockMarker {
-    private el: HTMLElement
-    constructor(opts: { element: HTMLElement }) {
-      this.el = opts.element
-    }
-    setLngLat() {
-      return this
-    }
-    addTo() {
-      return this
-    }
-    remove() {}
-    getElement() {
-      return this.el
-    }
-  }
-
   class MockMap {
+    container: HTMLElement
     private handlers: Record<string, Array<() => void>> = {}
+    constructor(opts: { container: HTMLElement }) {
+      this.container = opts.container
+    }
     addControl() {}
     on(event: string, cb: () => void) {
       this.handlers[event] = this.handlers[event] || []
@@ -38,8 +26,33 @@ vi.mock('maplibre-gl', () => {
     getSource() {
       return { setData: () => {} }
     }
+    flyTo(opts: unknown) {
+      const g = globalThis as unknown as { __mapFlyToCalls?: unknown[] }
+      g.__mapFlyToCalls = g.__mapFlyToCalls || []
+      g.__mapFlyToCalls.push(opts)
+    }
     setStyle() {}
     remove() {}
+  }
+
+  class MockMarker {
+    private el: HTMLElement
+    constructor(opts: { element: HTMLElement }) {
+      this.el = opts.element
+    }
+    setLngLat() {
+      return this
+    }
+    addTo(map: MockMap) {
+      map.container.appendChild(this.el)
+      return this
+    }
+    remove() {
+      this.el.remove()
+    }
+    getElement() {
+      return this.el
+    }
   }
 
   return {
