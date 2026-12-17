@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/livemap.tsx","./src/hooks/useliveshipments.ts","./src/lib/api.ts","./src/lib/types.ts"],"version":"5.9.3"}
+{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/chaospanel.tsx","./src/components/headerkpi.tsx","./src/components/livemap.tsx","./src/components/shipmentdrawer.tsx","./src/components/shipmentlist.tsx","./src/hooks/useliveshipments.ts","./src/lib/api.ts","./src/lib/types.ts","./src/pages/dashboardpage.tsx"],"version":"5.9.3"}
