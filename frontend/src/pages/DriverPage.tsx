@@ -221,7 +221,8 @@ export function DriverPage({ shipmentId }: { shipmentId: string }) {
               <p className="mt-2 text-cyan-950">Keep this page open and your screen on. GPS uploads every 5 seconds. Closing or locking the phone can pause location.</p>
               {position && <p className="mt-2 font-mono">{position.coords.latitude.toFixed(5)}, {position.coords.longitude.toFixed(5)} · ±{Math.round(position.coords.accuracy)}m</p>}
               {lastSentAt && <p className="mt-1 font-mono">Last accepted: {formatUtcTime(lastSentAt)}</p>}
-              {remainingKm !== null && <p className="mt-1 font-mono">Straight-line remaining: {remainingKm.toFixed(2)} km</p>}
+              {remainingKm !== null && <p className="mt-1 font-mono">{shipment?.route_provider === 'osrm_road_estimate' ? 'Road route' : 'Straight-line'} remaining: {remainingKm.toFixed(2)} km</p>}
+              {shipment && <p className="mt-1 font-mono">{shipment.route_provider === 'osrm_road_estimate' ? 'OSRM road estimate · no live traffic' : 'Straight-line ETA fallback'}</p>}
             </div>
           </section>
         )}
@@ -236,7 +237,7 @@ export function DriverPage({ shipmentId }: { shipmentId: string }) {
         )}
         {delivered && <div className="rounded border-2 border-emerald-800 bg-emerald-100 p-4 text-center font-bold text-emerald-950"><CheckCircle2 className="mx-auto mb-2 h-8 w-8" />Delivery recorded. Destination inventory updated.</div>}
 
-        <p className="text-center font-mono text-[10px] leading-relaxed text-[#786B5D]">GPS coordinates are used for this shipment demo. ETA is a server-side straight-line estimate, not live road traffic.</p>
+        <p className="text-center font-mono text-[10px] leading-relaxed text-[#786B5D]">GPS coordinates are used for this shipment demo. Road geometry and ETA use OSRM when available, with a straight-line fallback. No live traffic feed.</p>
       </div>
     </main>
   )

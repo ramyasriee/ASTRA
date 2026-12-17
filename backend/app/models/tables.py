@@ -184,6 +184,20 @@ class ShipmentInventoryLink(Base):
     credited: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
+class ShipmentRoutePlan(Base):
+    """Routing provenance and metrics kept separate for zero-downtime additive deployment."""
+
+    __tablename__ = "shipment_route_plans"
+
+    shipment_id: Mapped[str] = mapped_column(
+        ForeignKey("shipments.id", ondelete="CASCADE"), primary_key=True
+    )
+    provider: Mapped[str] = mapped_column(String(48), nullable=False)
+    distance_km: Mapped[float] = mapped_column(Float, nullable=False)
+    duration_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    calculated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 class LiveTracking(Base):
     """Phone ownership and destination telemetry for real-driver shipments."""
 

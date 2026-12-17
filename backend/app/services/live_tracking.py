@@ -6,7 +6,6 @@ remain owned by the CP1/CP2 services.
 """
 
 from datetime import timedelta
-import math
 import uuid
 
 from sqlalchemy import delete, select
@@ -30,12 +29,20 @@ from app.models.tables import (
     SKU,
     Shipment,
     ShipmentInventoryLink,
+    ShipmentRoutePlan,
     Supplier,
     SupplierStatus,
     ensure_utc,
     utc_now,
 )
 from app.services.ingestion import ingest_event, list_shipments_dashboard
+from app.services.routing import (
+    OsrmRouter,
+    PlannedRoute,
+    haversine_km as distance_km,
+    project_route_progress,
+    straight_route,
+)
 from app.ws.manager import ConnectionManager
 
 
@@ -47,14 +54,47 @@ class ShipmentCreationError(Exception):
     """Invalid hub, SKU, supplier, or inventory selection."""
 
 
-def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
-    """Great-circle distance, used as a transparent ETA estimate (not road distance)."""
-    radius_km = 6371.0088
-    phi1, phi2 = math.radians(lat1), math.radians(lat2)
-    dphi = math.radians(lat2 - lat1)
-    dlambda = math.radians(lng2 - lng1)
-    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
-    return radius_km * 2 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+async def _route_metrics(
+    origin: tuple[float, float],
+    destination: tuple[float, float],
+    settings: Settings,
+) -> PlannedRoute:
+    router = getattr(settings, "_papertrail_router", None)
+    if router is None:
+        router = OsrmRouter(settings)
+        object.__setattr__(settings, "_papertrail_router", router)
+    return await router.plan(origin, destination)
+
+
+async def _save_route_plan(
+    session: AsyncSession, shipment_id: str, planned: PlannedRoute
+) -> None:
+    """Flush this child only after its shipment exists (SQLite FK and Postgres)."""
+    plan = await session.get(ShipmentRoutePlan, shipment_id)
+    if plan is None:
+        plan = ShipmentRoutePlan(shipment_id=shipment_id)
+        session.add(plan)
+    plan.provider = planned.provider
+    plan.distance_km = planned.distance_km
+    plan.duration_seconds = planned.duration_seconds
+    plan.calculated_at = utc_now()
+
+
+async def _route_summary(session: AsyncSession, shipment: Shipment, settings: Settings) -> PlannedRoute:
+    plan = await session.get(ShipmentRoutePlan, shipment.id)
+    if plan is None:
+        destination = shipment.route[-1]
+        return straight_route(
+            (shipment.last_lat, shipment.last_lng),
+            (float(destination[0]), float(destination[1])),
+            settings.live_default_speed_kmh,
+        )
+    return PlannedRoute(
+        points=[(float(p[0]), float(p[1])) for p in shipment.route],
+        distance_km=plan.distance_km,
+        duration_seconds=plan.duration_seconds,
+        provider=plan.provider,
+    )
 
 
 async def live_tracking_map(session: AsyncSession) -> dict[str, LiveTracking]:
@@ -119,10 +159,13 @@ async def create_shipment(
     numbers = [int(value[4:]) for value in existing_ids if value[4:].isdigit()]
     shipment_id = f"SHP-{max(numbers, default=300) + 1}"
     now = utc_now()
-    distance_km = haversine_km(origin_lat, origin_lng, body.destination_lat, body.destination_lng)
-    travel = timedelta(hours=distance_km / max(1.0, settings.live_default_speed_kmh))
+    planned = await _route_metrics(
+        (origin_lat, origin_lng),
+        (body.destination_lat, body.destination_lng),
+        settings,
+    )
     due_at = now + timedelta(minutes=body.promised_in_minutes)
-    eta = now + max(timedelta(minutes=2), travel)
+    eta = now + max(timedelta(minutes=2), timedelta(seconds=planned.duration_seconds))
     status = "at_risk" if eta > due_at else "on_time"
 
     # Flush in foreign-key dependency order for both SQLite and Postgres.
@@ -143,7 +186,7 @@ async def create_shipment(
             supplier_id=supplier.id,
             origin=supplier.location,
             destination=body.destination,
-            route=[[origin_lat, origin_lng], [body.destination_lat, body.destination_lng]],
+            route=[[lat, lng] for lat, lng in planned.points],
             status=status,
             last_lat=origin_lat,
             last_lng=origin_lng,
@@ -153,6 +196,7 @@ async def create_shipment(
     )
     session.add(Promise(id=f"PRM-LIVE-{uuid.uuid4().hex[:10].upper()}", order_id=order_id, due_at=due_at, status=status))
     await session.flush()
+    await _save_route_plan(session, shipment_id, planned)
     session.add(
         ShipmentInventoryLink(
             shipment_id=shipment_id,
@@ -173,6 +217,10 @@ async def create_shipment(
                 "eta": eta.isoformat(),
                 "source": "operator",
                 "message": "Shipment created by control-room operator",
+                "route_provider": planned.provider,
+                "route_distance_km": round(planned.distance_km, 3),
+                "route_duration_seconds": round(planned.duration_seconds, 1),
+                "live_traffic": False,
             },
             occurred_at=now,
             received_at=now,
@@ -220,8 +268,14 @@ async def connect_phone(
         live.device_label = body.device_label
         live.accuracy_m = body.accuracy
 
-    # Re-route from the phone's actual position to the original destination.
-    shipment.route = [[body.lat, body.lng], [live.destination_lat, live.destination_lng]]
+    # Plan from the phone's actual position without changing the promised time.
+    planned = await _route_metrics(
+        (body.lat, body.lng),
+        (live.destination_lat, live.destination_lng),
+        settings,
+    )
+    shipment.route = [[lat, lng] for lat, lng in planned.points]
+    await _save_route_plan(session, shipment_id, planned)
     session.add(
         Event(
             event_id=str(uuid.uuid4()),
@@ -234,6 +288,10 @@ async def connect_phone(
                 "lng": body.lng,
                 "accuracy_m": body.accuracy,
                 "client_time": body.client_time.isoformat() if body.client_time else None,
+                "route_provider": planned.provider,
+                "route_distance_km": round(planned.distance_km, 3),
+                "route_duration_seconds": round(planned.duration_seconds, 1),
+                "live_traffic": False,
             },
             occurred_at=now,
             received_at=now,
@@ -258,13 +316,46 @@ async def send_phone_ping(
     if shipment is None:
         raise LiveTrackingError(f"Shipment {shipment_id} not found")
 
-    remaining_km = haversine_km(body.lat, body.lng, live.destination_lat, live.destination_lng)
-    original_km = max(0.05, haversine_km(live.origin_lat, live.origin_lng, live.destination_lat, live.destination_lng))
-    progress_pct = max(0.0, min(100.0, (1.0 - remaining_km / original_km) * 100.0))
+    planned = await _route_summary(session, shipment, settings)
+    direct_remaining_km = distance_km(
+        (body.lat, body.lng), (live.destination_lat, live.destination_lng)
+    )
+    position = (body.lat, body.lng)
+    if planned.provider == "osrm_road_estimate":
+        route_progress = project_route_progress(position, planned.points, planned.distance_km)
+        off_route_m = route_progress.off_route_m
+        is_off_route = off_route_m > max(150.0, (body.accuracy or 0.0) * 2)
+        if is_off_route:
+            # Do not present an off-route phone as following a road it is not on.
+            remaining_km = direct_remaining_km
+            original_km = max(
+                0.05,
+                distance_km(
+                    (live.origin_lat, live.origin_lng),
+                    (live.destination_lat, live.destination_lng),
+                ),
+            )
+            progress_pct = max(0.0, min(100.0, (1.0 - remaining_km / original_km) * 100.0))
+            eta_method = "straight_line_off_route"
+            travel_seconds = remaining_km / max(1.0, settings.live_default_speed_kmh) * 3600.0
+        else:
+            remaining_km = route_progress.remaining_km
+            progress_pct = route_progress.progress_pct
+            eta_method = "osrm_road_estimate"
+            travel_seconds = planned.duration_seconds * remaining_km / max(0.001, planned.distance_km)
+    else:
+        remaining_km = direct_remaining_km
+        original_km = max(0.05, planned.distance_km)
+        progress_pct = max(0.0, min(100.0, (1.0 - remaining_km / original_km) * 100.0))
+        off_route_m = 0.0
+        is_off_route = False
+        eta_method = "straight_line_fallback"
+        travel_seconds = remaining_km / max(1.0, settings.live_default_speed_kmh) * 3600.0
+
     now = utc_now()
     last_ping_at = ensure_utc(live.last_ping_at) or now
     last_movement_at = ensure_utc(live.last_movement_at) or now
-    moved_km = haversine_km(body.lat, body.lng, live.last_lat, live.last_lng)
+    moved_km = distance_km(position, (live.last_lat, live.last_lng))
     # Ignore sub-20m GPS jitter and inaccurate indoor fixes. A stationary phone
     # loses one ETA minute for every real minute stopped.
     if body.accuracy is not None and body.accuracy > 100:
@@ -276,10 +367,7 @@ async def send_phone_ping(
     else:
         stopped_seconds = max(0.0, (now - last_movement_at).total_seconds())
     ping_interval_seconds = max(0.0, (now - last_ping_at).total_seconds())
-    eta = now + timedelta(
-        hours=remaining_km / max(1.0, settings.live_default_speed_kmh),
-        seconds=stopped_seconds + ping_interval_seconds,
-    )
+    eta = now + timedelta(seconds=travel_seconds + stopped_seconds + ping_interval_seconds)
     event = EventIn(
         event_id=uuid.uuid4(),
         shipment_id=shipment_id,
@@ -292,8 +380,11 @@ async def send_phone_ping(
             "device_label": body.device_label,
             "accuracy_m": body.accuracy,
             "remaining_km": round(remaining_km, 3),
-            "eta_method": "straight_line_estimate",
+            "eta_method": eta_method,
+            "off_route_m": round(off_route_m, 1),
+            "is_off_route": is_off_route,
             "assumed_speed_kmh": settings.live_default_speed_kmh,
+            "live_traffic": False,
             "stopped_seconds": round(stopped_seconds, 1),
             "progress_pct": round(progress_pct, 1),
             "client_time": body.client_time.isoformat() if body.client_time else None,
@@ -308,6 +399,7 @@ async def send_phone_ping(
         settings=settings,
         simulator=simulator,
     )
+    await session.refresh(live)
     live.device_label = body.device_label
     live.accuracy_m = body.accuracy
     live.last_ping_at = now

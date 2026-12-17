@@ -94,6 +94,7 @@ export function LiveMap({
           id: shipment.id,
           color: STATUS_META[shipment.status].color,
           selected: shipment.id === selectedIdRef.current,
+          roadRoute: shipment.route_provider === 'osrm_road_estimate',
         },
         geometry: {
           type: 'LineString',
@@ -142,7 +143,7 @@ export function LiveMap({
           'line-color': ['get', 'color'],
           'line-width': ['case', ['boolean', ['get', 'selected'], false], 3.5, 1.5],
           'line-opacity': ['case', ['boolean', ['get', 'selected'], false], 0.95, 0.4],
-          'line-dasharray': [2, 2],
+          'line-dasharray': ['case', ['boolean', ['get', 'roadRoute'], false], ['literal', [1, 0]], ['literal', [2, 2]]],
         },
       })
       syncRouteLines(map)

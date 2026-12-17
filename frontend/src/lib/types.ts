@@ -30,6 +30,10 @@ export interface ShipmentSummary {
   gps_accuracy_m?: number | null
   destination_lat?: number | null
   destination_lng?: number | null
+  route_provider?: 'osrm_road_estimate' | 'straight_line_fallback'
+  route_distance_km?: number | null
+  route_duration_seconds?: number | null
+  route_calculated_at?: string | null
 }
 
 export interface ShipmentCreateRequest {

@@ -1,0 +1,163 @@
+"""Road-route planning with an explicit, testable straight-line fallback.
+
+The OSRM public demo server is used only when a route is planned, never for every
+GPS ping. Phone coordinates are never changed to fit the returned road geometry.
+"""
+
+import asyncio
+from dataclasses import dataclass
+import logging
+import math
+import time
+from typing import Any
+
+import httpx
+
+from app.config import Settings
+
+logger = logging.getLogger(__name__)
+
+Point = tuple[float, float]  # latitude, longitude
+
+
+@dataclass(frozen=True)
+class PlannedRoute:
+    points: list[Point]
+    distance_km: float
+    duration_seconds: float
+    provider: str
+
+
+@dataclass(frozen=True)
+class RouteProgress:
+    remaining_km: float
+    progress_pct: float
+    off_route_m: float
+
+
+def haversine_km(a: Point, b: Point) -> float:
+    radius_km = 6371.0088
+    phi1, phi2 = math.radians(a[0]), math.radians(b[0])
+    dphi = math.radians(b[0] - a[0])
+    dlambda = math.radians(b[1] - a[1])
+    hav = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    return radius_km * 2 * math.atan2(math.sqrt(hav), math.sqrt(max(0.0, 1.0 - hav)))
+
+
+def route_distance_km(points: list[Point]) -> float:
+    return sum(haversine_km(a, b) for a, b in zip(points, points[1:]))
+
+
+def straight_route(origin: Point, destination: Point, speed_kmh: float) -> PlannedRoute:
+    distance_km = haversine_km(origin, destination)
+    return PlannedRoute(
+        points=[origin, destination],
+        distance_km=distance_km,
+        duration_seconds=distance_km / max(1.0, speed_kmh) * 3600.0,
+        provider="straight_line_fallback",
+    )
+
+
+class OsrmRouter:
+    """Small per-process cache/rate limiter suitable for the single-process demo."""
+
+    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self.settings = settings
+        self._transport = transport
+        self._cache: dict[tuple[Point, Point], tuple[float, PlannedRoute]] = {}
+        self._last_request_monotonic = 0.0
+        self._rate_lock = asyncio.Lock()
+
+    async def plan(self, origin: Point, destination: Point) -> PlannedRoute:
+        fallback = straight_route(origin, destination, self.settings.live_default_speed_kmh)
+        if self.settings.routing_provider.strip().lower() != "osrm":
+            return fallback
+        if haversine_km(origin, destination) < 0.001:
+            return fallback
+
+        key = ((round(origin[0], 4), round(origin[1], 4)), (round(destination[0], 4), round(destination[1], 4)))
+        cached = self._cache.get(key)
+        now = time.monotonic()
+        if cached is not None and now - cached[0] < 3600:
+            return cached[1]
+
+        try:
+            route = await self._request_route(key[0], key[1])
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            logger.warning("OSRM unavailable; using straight-line route: %s", exc)
+            return fallback
+        self._cache[key] = (now, route)
+        return route
+
+    async def _request_route(self, origin: Point, destination: Point) -> PlannedRoute:
+        coordinates = f"{origin[1]},{origin[0]};{destination[1]},{destination[0]}"
+        url = f"{self.settings.osrm_base_url.rstrip('/')}/route/v1/driving/{coordinates}"
+        async with self._rate_lock:
+            wait = self.settings.routing_min_interval_seconds - (time.monotonic() - self._last_request_monotonic)
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._last_request_monotonic = time.monotonic()
+            async with httpx.AsyncClient(timeout=self.settings.routing_timeout_seconds, transport=self._transport) as client:
+                response = await client.get(
+                    url,
+                    params={"overview": "full", "geometries": "geojson", "steps": "false"},
+                    headers={"User-Agent": "PaperTrail-hackathon-demo/1.0"},
+                )
+                response.raise_for_status()
+                data: dict[str, Any] = response.json()
+
+        if data.get("code") != "Ok" or not data.get("routes"):
+            raise ValueError(f"OSRM returned {data.get('code', 'an empty route set')}")
+        raw = data["routes"][0]
+        geometry = raw["geometry"]
+        if geometry.get("type") != "LineString":
+            raise ValueError("OSRM did not return LineString geometry")
+        points = [(float(lat), float(lng)) for lng, lat in geometry["coordinates"]]
+        if len(points) < 2:
+            raise ValueError("OSRM returned fewer than two route points")
+        distance_km = float(raw["distance"]) / 1000.0
+        duration_seconds = float(raw["duration"])
+        if not math.isfinite(distance_km) or not math.isfinite(duration_seconds) or distance_km < 0 or duration_seconds < 0:
+            raise ValueError("OSRM returned invalid route metrics")
+        return PlannedRoute(
+            points=points,
+            distance_km=distance_km,
+            duration_seconds=duration_seconds,
+            provider="osrm_road_estimate",
+        )
+
+
+def _local_xy(point: Point, reference: Point) -> tuple[float, float]:
+    lat_scale = 111.32
+    lng_scale = lat_scale * math.cos(math.radians(reference[0]))
+    return ((point[1] - reference[1]) * lng_scale, (point[0] - reference[0]) * lat_scale)
+
+
+def project_route_progress(position: Point, points: list[Point], total_distance_km: float) -> RouteProgress:
+    """Project onto finite polyline segments; no external map-matching request."""
+    if len(points) < 2 or total_distance_km <= 0:
+        return RouteProgress(haversine_km(position, points[-1]), 0.0, haversine_km(position, points[-1]) * 1000)
+
+    best: tuple[float, float, float] | None = None  # distance, traversed, remaining
+    traversed = 0.0
+    for start, end in zip(points, points[1:]):
+        ax, ay = _local_xy(start, position)
+        bx, by = _local_xy(end, position)
+        dx, dy = bx - ax, by - ay
+        length_squared = dx * dx + dy * dy
+        fraction = max(0.0, min(1.0, -(ax * dx + ay * dy) / length_squared)) if length_squared else 0.0
+        px, py = ax + fraction * dx, ay + fraction * dy
+        off_route_km = math.hypot(px, py)
+        segment_km = haversine_km(start, end)
+        candidate = (off_route_km, traversed + segment_km * fraction, total_distance_km - traversed - segment_km * fraction)
+        if best is None or candidate[0] < best[0]:
+            best = candidate
+        traversed += segment_km
+
+    assert best is not None
+    off_route_km, completed_km, remaining_km = best
+    return RouteProgress(
+        remaining_km=max(0.0, remaining_km),
+        progress_pct=max(0.0, min(100.0, completed_km / total_distance_km * 100)),
+        off_route_m=off_route_km * 1000,
+    )

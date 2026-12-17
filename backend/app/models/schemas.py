@@ -56,6 +56,10 @@ class ShipmentSummary(BaseModel):
     gps_accuracy_m: float | None = None
     destination_lat: float | None = None
     destination_lng: float | None = None
+    route_provider: str = "straight_line_fallback"
+    route_distance_km: float | None = None
+    route_duration_seconds: float | None = None
+    route_calculated_at: datetime | None = None
 
 
 class ShipmentCreateRequest(BaseModel):
