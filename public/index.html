@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChainPulse — Supply Chain Logistics &amp; Dispatch Control Tower</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar Navigation -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L3 7l9 5 9-5-9-5z"/>
+            <path d="M3 17l9 5 9-5"/>
+            <path d="M3 12l9 5 9-5"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">ChainPulse</div>
+          <div class="brand-sub">Logistics Control Tower</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="Main Navigation">
+        <button class="nav-item active" data-view="overview">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          <span>Control Tower</span>
+        </button>
+        <button class="nav-item" data-view="pipeline">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/><circle cx="8" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="11" cy="18" r="2" fill="currentColor"/></svg>
+          <span>Shipment Pipeline</span>
+          <span class="nav-badge" id="nav-active-count">0</span>
+        </button>
+        <button class="nav-item" data-view="eta">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+          <span>Route &amp; ETA Monitor</span>
+          <span class="nav-badge danger hidden" id="nav-delay-count">0</span>
+        </button>
+        <button class="nav-item" data-view="transfers">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3l4 4-4 4"/><path d="M20 7H4"/><path d="M8 21l-4-4 4-4"/><path d="M4 17h16"/></svg>
+          <span>Warehouse Transfers</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-section">
+        <div class="sidebar-heading">Regional Hubs</div>
+        <div id="sidebar-hubs" class="sidebar-hub-list"></div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="status-pill">
+          <span class="pulse-dot"></span>
+          <span>SQLite Live Sync</span>
+        </div>
+        <div class="footer-meta">5 Hubs • US Corridor Network</div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="view-title">Control Tower Overview</h1>
+          <p id="view-subtitle">Real-time dispatch pipeline, corridor ETAs, and multi-hub inventory telemetry</p>
+        </div>
+        <div class="topbar-actions">
+          <div class="search-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+            <input type="text" id="global-search" placeholder="Search tracking #, SKU, carrier..." />
+          </div>
+          <button class="btn btn-warning" id="btn-simulate" title="Trigger a realistic corridor delay for live demo">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            Simulate Disruption
+          </button>
+          <button class="btn btn-ghost" id="btn-reset" title="Restore initial hackathon seed dataset">
+            Reset Demo
+          </button>
+          <button class="btn btn-primary" id="btn-new-dispatch">
+            + New Dispatch
+          </button>
+        </div>
+      </header>
+
+      <main class="content-area">
+        <!-- VIEW 1: CONTROL TOWER OVERVIEW -->
+        <section id="view-overview" class="view-section active">
+          <div class="kpi-grid" id="kpi-grid"></div>
+
+          <div class="overview-grid">
+            <!-- Interactive Network Route Map -->
+            <div class="card map-card">
+              <div class="card-header">
+                <div>
+                  <h2>Live Corridor &amp; Hub Network</h2>
+                  <p class="card-sub">Click any hub or active route line to inspect real-time dispatch telemetry</p>
+                </div>
+                <div class="legend-inline">
+                  <span class="leg"><i class="dot dot-cyan"></i>In Transit</span>
+                  <span class="leg"><i class="dot dot-emerald"></i>Out for Delivery</span>
+                  <span class="leg"><i class="dot dot-rose"></i>Delayed</span>
+                </div>
+              </div>
+              <div class="map-container" id="network-map-wrap">
+                <svg id="network-map" viewBox="0 0 940 420" role="img" aria-label="US Supply Chain Logistics Corridor Map"></svg>
+                <div id="map-tooltip" class="chart-tooltip hidden"></div>
+              </div>
+            </div>
+
+            <!-- Live Alerts & Exceptions Feed -->
+            <div class="card alerts-card">
+              <div class="card-header">
+                <div>
+                  <h2>Active Exceptions &amp; Alerts</h2>
+                  <p class="card-sub">SLA risks &amp; reorder warnings</p>
+                </div>
+                <span class="badge badge-rose" id="alert-count-badge">0 Open</span>
+              </div>
+              <div id="alerts-feed" class="alerts-feed"></div>
+            </div>
+          </div>
+
+          <!-- Interactive KPI & Inventory Trend Charts -->
+          <div class="charts-grid">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>14-Day Dispatch &amp; On-Time Performance</h2>
+                  <p class="card-sub">Daily dispatch volume vs. SLA delivery compliance (%)</p>
+                </div>
+                <div class="segmented" id="trend-metric-toggle">
+                  <button class="seg-btn active" data-metric="volume">Volume &amp; SLA</button>
+                  <button class="seg-btn" data-metric="transit">Avg Transit Hrs</button>
+                </div>
+              </div>
+              <div class="chart-wrap" id="trend-chart-wrap">
+                <svg id="trend-chart" viewBox="0 0 640 260"></svg>
+                <div id="trend-tooltip" class="chart-tooltip hidden"></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Hub Capacity &amp; Inventory Health</h2>
+                  <p class="card-sub">Available vs. reserved stock across regional distribution hubs</p>
+                </div>
+                <div class="segmented" id="inv-chart-toggle">
+                  <button class="seg-btn active" data-mode="capacity">Hub Utilization</button>
+                  <button class="seg-btn" data-mode="category">Value by Category</button>
+                </div>
+              </div>
+              <div class="chart-wrap" id="inventory-chart-wrap">
+                <svg id="inventory-chart" viewBox="0 0 560 260"></svg>
+                <div id="inventory-tooltip" class="chart-tooltip hidden"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: SHIPMENT PIPELINE -->
+        <section id="view-pipeline" class="view-section">
+          <div class="toolbar">
+            <div class="filter-group">
+              <select id="filter-stage" class="select-input">
+                <option value="ALL">All Stages</option>
+                <option value="Pending Dispatch">Pending Dispatch</option>
+                <option value="In Transit">In Transit</option>
+                <option value="Inspection / Hold">Inspection / Hold</option>
+                <option value="Out for Delivery">Out for Delivery</option>
+                <option value="Delivered">Delivered</option>
+              </select>
+              <select id="filter-priority" class="select-input">
+                <option value="ALL">All Priorities</option>
+                <option value="Critical">Critical</option>
+                <option value="High">High</option>
+                <option value="Standard">Standard</option>
+              </select>
+              <select id="filter-hub" class="select-input">
+                <option value="ALL">All Hubs</option>
+              </select>
+            </div>
+            <div class="segmented" id="pipeline-layout-toggle">
+              <button class="seg-btn active" data-layout="board">Pipeline Board</button>
+              <button class="seg-btn" data-layout="table">Dispatch Table</button>
+            </div>
+          </div>
+
+          <div id="pipeline-board" class="kanban-board"></div>
+          <div id="pipeline-table-wrap" class="card table-card hidden"></div>
+        </section>
+
+        <!-- VIEW 3: ROUTE & ETA MONITOR -->
+        <section id="view-eta" class="view-section">
+          <div class="card table-card">
+            <div class="card-header">
+              <div>
+                <h2>Live Route Progress &amp; SLA ETA Monitor</h2>
+                <p class="card-sub">Track corridor completion, scheduled vs. projected arrivals, and execute instant delay mitigations</p>
+              </div>
+              <div class="segmented" id="eta-filter-toggle">
+                <button class="seg-btn active" data-etafilter="active">Active Routes</button>
+                <button class="seg-btn" data-etafilter="delayed">Delayed Only</button>
+                <button class="seg-btn" data-etafilter="all">All Shipments</button>
+              </div>
+            </div>
+            <div id="eta-table-wrap"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: WAREHOUSE TRANSFERS & INVENTORY -->
+        <section id="view-transfers" class="view-section">
+          <div class="transfers-top">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Inter-Warehouse Transfer Pipeline</h2>
+                  <p class="card-sub">Approve, dispatch, and complete stock rebalancing across hubs (automatically updates inventory)</p>
+                </div>
+                <button class="btn btn-primary" id="btn-new-transfer">+ Request Transfer</button>
+              </div>
+              <div id="transfers-list"></div>
+            </div>
+          </div>
+
+          <div class="card table-card">
+            <div class="card-header">
+              <div>
+                <h2>Multi-Hub SKU Inventory Matrix</h2>
+                <p class="card-sub">Live on-hand, reserved, and reorder thresholds per hub</p>
+              </div>
+              <select id="inv-hub-filter" class="select-input">
+                <option value="ALL">All Warehouses</option>
+              </select>
+            </div>
+            <div id="inventory-matrix-wrap"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Slide-Over Shipment Inspector Drawer -->
+  <div id="drawer-backdrop" class="backdrop hidden"></div>
+  <aside id="shipment-drawer" class="drawer hidden" aria-label="Shipment Details">
+    <div class="drawer-header">
+      <div>
+        <span class="badge badge-cyan" id="drawer-id">SHP-0000</span>
+        <h2 id="drawer-tracking">CP-00000</h2>
+      </div>
+      <button class="icon-btn" id="drawer-close" aria-label="Close drawer">&times;</button>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+
+  <!-- Modal: New Shipment Dispatch -->
+  <div id="modal-dispatch" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-dispatch-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="modal-dispatch-title">Create New Shipment Dispatch</h2>
+        <button class="icon-btn modal-close" data-close="modal-dispatch">&times;</button>
+      </div>
+      <form id="form-dispatch" class="modal-form">
+        <div class="form-row">
+          <label>
+            Origin Hub
+            <select name="origin_hub_id" id="disp-origin" required></select>
+          </label>
+          <label>
+            Destination Hub
+            <select name="dest_hub_id" id="disp-dest" required></select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label>
+            Carrier
+            <select name="carrier">
+              <option>Apex Freight Line</option>
+              <option>Velocity Air Cargo</option>
+              <option>Midwest Rail Express</option>
+              <option>TransCon Logistics</option>
+              <option>EastCoast Direct</option>
+            </select>
+          </label>
+          <label>
+            Transport Mode
+            <select name="transport_mode">
+              <option>Linehaul Truck</option>
+              <option>Air Freight</option>
+              <option>Intermodal Rail</option>
+              <option>Refrigerated Van</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label>
+            Priority
+            <select name="priority">
+              <option>Standard</option>
+              <option>High</option>
+              <option>Critical</option>
+            </select>
+          </label>
+          <label>
+            Scheduled Transit (Hours)
+            <input type="number" name="eta_hours" min="4" max="96" value="16" required />
+          </label>
+        </div>
+        <div class="form-row">
+          <label>
+            Cargo / SKU Summary
+            <input type="text" name="sku_summary" placeholder="e.g. Industrial Servo Controller (250 units)" required />
+          </label>
+          <label>
+            Total Units
+            <input type="number" name="total_units" min="1" max="10000" value="250" required />
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost modal-close" data-close="modal-dispatch">Cancel</button>
+          <button type="submit" class="btn btn-primary">Dispatch Shipment</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Request Warehouse Transfer -->
+  <div id="modal-transfer" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-transfer-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="modal-transfer-title">Request Inter-Warehouse Stock Transfer</h2>
+        <button class="icon-btn modal-close" data-close="modal-transfer">&times;</button>
+      </div>
+      <form id="form-transfer" class="modal-form">
+        <div class="form-row">
+          <label>
+            Source Warehouse
+            <select name="from_hub_id" id="trf-from" required></select>
+          </label>
+          <label>
+            Destination Warehouse
+            <select name="to_hub_id" id="trf-to" required></select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label>
+            SKU Item
+            <select name="sku" id="trf-sku" required></select>
+          </label>
+          <label>
+            Quantity (<span id="trf-avail-hint">Avail: -</span>)
+            <input type="number" name="quantity" id="trf-qty" min="10" value="200" required />
+          </label>
+        </div>
+        <label>
+          Transfer Reason
+          <input type="text" name="reason" placeholder="e.g. Rebalance stock below reorder point" required />
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost modal-close" data-close="modal-transfer">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create Transfer Order</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/charts.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
