@@ -63,7 +63,7 @@ describe('DashboardPage delivery workspace', () => {
     const user = userEvent.setup()
     render(<DashboardPage />)
     expect(await screen.findByText(/100% on track/)).toBeInTheDocument()
-    expect(screen.getByText('Koramangala Tech Press')).toBeInTheDocument()
+    expect(await screen.findByText('Koramangala Tech Press')).toBeInTheDocument()
     expect(screen.getByText('Demo fleet')).toBeInTheDocument()
     const socket = MockWebSocket.instances[0]
     act(() => {

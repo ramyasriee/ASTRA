@@ -211,7 +211,7 @@ export default function LiveMap({
 
   return (
     <div className="map-shell">
-      <div ref={containerRef} className="absolute inset-0" aria-label="Delivery map" />
+      <div ref={containerRef} aria-label="Delivery map" />
       {readyMap ? <>{shipments.map((shipment) => <ShipmentMarker key={shipment.id} map={readyMap} shipment={shipment} selected={shipment.id === selectedId} onSelect={() => onSelect(shipment.id)} />)}{hubs.map((hub) => <HubMarker key={hub.id} map={readyMap} hub={hub} onSelect={() => onSelectHub?.(hub.id)} />)}</> : null}
       <button type="button" onClick={onResetView} className="map-overlay left-3 top-3 cursor-pointer hover:bg-white">
         <LocateFixed className="h-4 w-4" /> Whole fleet
