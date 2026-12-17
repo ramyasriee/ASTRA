@@ -270,4 +270,115 @@ describe('DashboardPage Control Room', () => {
     expect(screen.getByLabelText('Shipment SHP-101')).toBeInTheDocument()
     expect(screen.getByLabelText('Shipment SHP-102')).toBeInTheDocument()
   })
+
+  it('switches to Inventory & Agent view and supports Resume Truck on silent shipments', async () => {
+    const user = userEvent.setup()
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/api/shipments')) {
+        return new Response(
+          JSON.stringify({
+            ...INITIAL_DASHBOARD,
+            shipments: [
+              makeShipment({ status: 'silent', promise_status: 'silent', hub_id: 'HUB-ECITY', sku_id: 'SKU-COPY-20' }),
+              INITIAL_DASHBOARD.shipments[1],
+            ],
+          }),
+          { status: 200 }
+        )
+      }
+      if (url.endsWith('/api/inventory')) {
+        return new Response(
+          JSON.stringify({
+            simulated: true,
+            kpis: {
+              total_skus_tracked: 1,
+              healthy_count: 0,
+              watch_count: 0,
+              critical_count: 1,
+              stocked_out_count: 0,
+              pending_restocks: 1,
+              auto_dispatched_count: 0,
+              total_at_risk_value: 2400,
+            },
+            hubs: [
+              {
+                id: 'HUB-ECITY',
+                name: 'Electronic City South Hub',
+                region: 'Bengaluru South',
+                lat: 12.8452,
+                lng: 77.6602,
+                worst_risk_tier: 'critical',
+                at_risk_skus: 1,
+                total_on_hand: 100,
+              },
+            ],
+            skus: [],
+            suppliers: [],
+            items: [
+              {
+                id: 'HUB-ECITY:SKU-COPY-20',
+                hub_id: 'HUB-ECITY',
+                hub_name: 'Electronic City South Hub',
+                sku_id: 'SKU-COPY-20',
+                sku_name: '20lb Copy Paper (Standard)',
+                unit: 'cases',
+                unit_cost: 48,
+                on_hand: 100,
+                reserved: 20,
+                available: 80,
+                safety_stock: 20,
+                reorder_point: 35,
+                daily_burn_baseline: 120,
+                demand_multiplier: 1,
+                updated_at: NOW_ISO,
+                forecast: {
+                  hub_id: 'HUB-ECITY',
+                  sku_id: 'SKU-COPY-20',
+                  hourly_burn_rate: 5,
+                  effective_daily_burn: 120,
+                  demand_volatility_daily: 15,
+                  runway_hours: 16,
+                  predicted_stockout_at: DUE_ISO,
+                  stockout_probability: 0.85,
+                  projected_deficit_units: 50,
+                  risk_tier: 'critical',
+                  inbound_units: 180,
+                  delayed_inbound_units: 0,
+                  silent_inbound_units: 180,
+                  linked_shipment_ids: ['SHP-101'],
+                  risk_drivers: ['SHP-101 is SILENT'],
+                  forecast_curve: [],
+                },
+              },
+            ],
+            recommendations: [],
+            agent_runs: [],
+            autopilot: {
+              autopilot_enabled: false,
+              autopilot_max_cost: 15000,
+              autopilot_min_probability: 0.7,
+              llm_provider_configured: null,
+            },
+          }),
+          { status: 200 }
+        )
+      }
+      if (url.includes('/api/chaos/resume/')) {
+        return new Response(JSON.stringify({ action: 'resume', shipment_id: 'SHP-101' }), {
+          status: 200,
+        })
+      }
+      return new Response('Not Found', { status: 404 })
+    })
+
+    render(<DashboardPage />)
+    expect(await screen.findByLabelText('Hub HUB-ECITY')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Resume Truck/i }))
+    expect(await screen.findByText(/Resumed SHP-101/i)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Inventory & Agent/i }))
+    expect(await screen.findByText(/Hub × SKU Inventory Matrix/i)).toBeInTheDocument()
+  })
 })

@@ -221,7 +221,7 @@ def build_inventory_forecast(
         risk_tier = "stocked_out"
     elif stockout_probability >= 0.65 or min_p50 <= 0.0 or runway_hours <= 10.0:
         risk_tier = "critical"
-    elif stockout_probability >= 0.35 or min_p90 <= dyn_safety or end_p50 < reorder_point:
+    elif stockout_probability >= 0.30 or min_p50 <= dyn_safety:
         risk_tier = "watch"
     else:
         risk_tier = "healthy"

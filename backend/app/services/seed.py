@@ -76,9 +76,9 @@ SHIPMENT_INVENTORY_MAP: dict[str, tuple[str, str]] = {
 
 SEED_INVENTORY: list[dict[str, float | str]] = [
     # Tight hubs reliant on CP1 inbound trucks (flip Critical quickly on delay/silence)
-    {"hub_id": "HUB-ECITY", "sku_id": "SKU-COPY-20", "on_hand": 135.0, "reserved": 25.0, "daily_burn": 120.0},
+    {"hub_id": "HUB-ECITY", "sku_id": "SKU-COPY-20", "on_hand": 155.0, "reserved": 25.0, "daily_burn": 120.0},
     {"hub_id": "HUB-WHITEFIELD", "sku_id": "SKU-BOND-A4", "on_hand": 165.0, "reserved": 30.0, "daily_burn": 135.0},
-    {"hub_id": "HUB-CENTRAL", "sku_id": "SKU-CARD-300", "on_hand": 95.0, "reserved": 15.0, "daily_burn": 92.0},
+    {"hub_id": "HUB-CENTRAL", "sku_id": "SKU-CARD-300", "on_hand": 110.0, "reserved": 15.0, "daily_burn": 92.0},
     {"hub_id": "HUB-NORTH", "sku_id": "SKU-GLOSS-BRO", "on_hand": 240.0, "reserved": 30.0, "daily_burn": 115.0},
     # Balanced & active inbound hubs
     {"hub_id": "HUB-NORTH", "sku_id": "SKU-COPY-20", "on_hand": 420.0, "reserved": 40.0, "daily_burn": 110.0},
