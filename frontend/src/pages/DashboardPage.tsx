@@ -4,6 +4,7 @@ import { CreateShipmentDialog } from '../components/CreateShipmentDialog'
 import { type ControlRoomTab, HeaderKPI } from '../components/HeaderKPI'
 import { InventoryPredictorView } from '../components/InventoryPredictorView'
 import { LiveMap, type MapFocusRequest } from '../components/LiveMap'
+import { ManageHubsDialog } from '../components/ManageHubsDialog'
 import { ShipmentDrawer } from '../components/ShipmentDrawer'
 import { type FilterMode, ShipmentList } from '../components/ShipmentList'
 import { useLiveShipments } from '../hooks/useLiveShipments'
@@ -17,15 +18,18 @@ import {
   chaosResume,
   chaosSilence,
   chaosSupplierOutage,
+  createHub,
   createShipment,
+  deleteHub,
   dismissRestock,
   releasePhone,
   triggerRestockAgent,
+  updateHub,
   updateAutopilot,
   updateSimulatorSpeed,
 } from '../lib/api'
 import { STATUS_META } from '../lib/statusMeta'
-import type { AskAgentResponse, ShipmentCreateRequest, ShipmentSummary } from '../lib/types'
+import type { AskAgentResponse, HubCreateRequest, HubUpdateRequest, ShipmentCreateRequest, ShipmentSummary } from '../lib/types'
 
 function findExactOrUniqueMatch(shipments: ShipmentSummary[], query: string): ShipmentSummary | null {
   const q = query.trim().toLowerCase()
@@ -75,6 +79,7 @@ export function DashboardPage() {
   const [feedback, setFeedback] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [showCreateShipment, setShowCreateShipment] = useState(false)
+  const [showManageHubs, setShowManageHubs] = useState(false)
   const focusSeqRef = useRef(0)
 
   const focusMapOnShipment = (id: string) => {
@@ -220,8 +225,24 @@ export function DashboardPage() {
   const handleDuplicate = (id: string) =>
     void runAction(`Duplicate sent for ${id}`, () => chaosDuplicate(id))
 
-  const handleReset = () =>
-    void runAction('Demo reset', async () => {
+  const handleHubAction = async (action: () => Promise<unknown>, label: string) => {
+    setBusy(true)
+    try {
+      await action()
+      await refreshFullState()
+      setFeedback(label)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleCreateHub = (body: HubCreateRequest) => handleHubAction(() => createHub(body), `Created hub ${body.id}`)
+  const handleUpdateHub = (hubId: string, body: HubUpdateRequest) => handleHubAction(() => updateHub(hubId, body), `Updated hub ${hubId}`)
+  const handleDeleteHub = (hubId: string) => handleHubAction(() => deleteHub(hubId), `Deleted unused custom hub ${hubId}`)
+
+  const handleReset = () => {
+    if (!window.confirm('Reset all shipments, restocks, and seeded inventory? Custom hubs and their inventory/history are preserved.')) return
+    void runAction('Demo reset; custom hubs preserved', async () => {
       const res = await chaosReset()
       await refreshFullState()
       setChaosTargetId('SHP-101')
@@ -233,6 +254,7 @@ export function DashboardPage() {
       setResetViewSeq((n) => n + 1)
       return res
     })
+  }
 
   const handleSpeedChange = (nextSpeed: number) => {
     setSpeed(nextSpeed)
@@ -339,6 +361,7 @@ export function DashboardPage() {
         lastUpdatedAt={lastUpdatedAt}
         livePhoneCount={livePhoneCount}
         onCreateShipment={inventory ? () => setShowCreateShipment(true) : undefined}
+        onManageHubs={inventory ? () => setShowManageHubs(true) : undefined}
       />
 
       {error && (
@@ -375,7 +398,7 @@ export function DashboardPage() {
             <div className="min-h-0 flex-1">
               <LiveMap
                 shipments={filteredShipments}
-                hubs={inventory?.hubs ?? []}
+                hubs={inventory?.hubs.filter((hub) => hub.active !== false) ?? []}
                 selectedId={mapSelectedId}
                 focusRequest={focusRequest}
                 resetViewSeq={resetViewSeq}
@@ -421,10 +444,21 @@ export function DashboardPage() {
 
       {showCreateShipment && inventory && (
         <CreateShipmentDialog
-          inventory={inventory}
+          inventory={{ ...inventory, items: inventory.items.filter((item) => inventory.hubs.find((hub) => hub.id === item.hub_id)?.active !== false) }}
           busy={busy}
           onClose={() => setShowCreateShipment(false)}
           onCreate={handleCreateShipment}
+        />
+      )}
+
+      {showManageHubs && inventory && (
+        <ManageHubsDialog
+          inventory={inventory}
+          busy={busy}
+          onClose={() => setShowManageHubs(false)}
+          onCreate={handleCreateHub}
+          onUpdate={handleUpdateHub}
+          onDelete={handleDeleteHub}
         />
       )}
 

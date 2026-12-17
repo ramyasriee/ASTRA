@@ -39,6 +39,7 @@ from app.models.tables import (
     utc_now,
 )
 from app.services.llm_advisor import detect_configured_provider, enrich_recommendation_rationale
+from app.services.hubs import active_hub_ids, deletable_custom_hub_ids, get_hub, hub_states
 from app.services.predictor import compute_all_forecasts
 from app.ws.manager import ConnectionManager
 
@@ -264,7 +265,10 @@ async def dispatch_restock_order(
         ).scalar_one()
         return rec, existing_shp
 
-    hub = (await session.execute(select(Hub).where(Hub.id == rec.hub_id))).scalar_one()
+    try:
+        hub = await get_hub(session, rec.hub_id, require_active=True)
+    except (HubNotFoundError, HubConflictError) as exc:
+        raise ValueError(str(exc)) from exc
     sku = (await session.execute(select(SKU).where(SKU.id == rec.sku_id))).scalar_one()
     suppliers_health = await compute_supplier_health(session)
     hubs_by_id = {h.id: h for h in (await session.execute(select(Hub))).scalars().all()}
@@ -281,6 +285,7 @@ async def dispatch_restock_order(
         source_hub = hubs_by_id.get(chosen_source_id)
         if source_hub is None:
             raise KeyError(f"Source hub {chosen_source_id} not found")
+        await get_hub(session, source_hub.id, require_active=True)
         chosen_name = f"{source_hub.name} (Transfer)"
         start_lat, start_lng = source_hub.lat, source_hub.lng
         origin_label = source_hub.region
@@ -427,7 +432,11 @@ async def run_restock_agent(
     ref_now = ensure_utc(now) or utc_now()
     control = await get_or_create_control_state(session, settings)
     forecasts = await compute_all_forecasts(session, horizon_hours=settings.forecast_horizon_hours, now=ref_now)
-    items = (await session.execute(select(InventoryItem).order_by(InventoryItem.id))).scalars().all()
+    active_ids = await active_hub_ids(session)
+    items = (
+        await session.execute(select(InventoryItem).order_by(InventoryItem.id))
+    ).scalars().all()
+    items = [item for item in items if item.hub_id in active_ids]
     hubs_by_id = {h.id: h for h in (await session.execute(select(Hub))).scalars().all()}
     skus_by_id = {s.id: s for s in (await session.execute(select(SKU))).scalars().all()}
     suppliers_health = await compute_supplier_health(session)
@@ -437,7 +446,11 @@ async def run_restock_agent(
             select(RestockRecommendation).where(RestockRecommendation.status == "pending")
         )
     ).scalars().all()
-    pending_by_key = {f"{r.hub_id}:{r.sku_id}": r for r in existing_pending}
+    for pending in existing_pending:
+        if pending.hub_id not in active_ids:
+            pending.status = "inactive_hub"
+            pending.resolved_at = ref_now
+    pending_by_key = {f"{r.hub_id}:{r.sku_id}": r for r in existing_pending if r.hub_id in active_ids}
 
     recent_dismissed_cutoff = ref_now - timedelta(minutes=10)
     recent_dismissed = (
@@ -468,7 +481,7 @@ async def run_restock_agent(
             "phase": "Observe",
             "tool": "scan_inventory_and_telemetry",
             "detail": (
-                f"Inspected {len(items)} hub-SKU lanes across {len(hubs_by_id)} hubs; "
+                f"Inspected {len(items)} active hub-SKU lanes across {len(active_ids)} hubs; "
                 f"{sum(s.delayed_shipments for s in suppliers_health)} disrupted inbound shipments, "
                 f"{sum(1 for s in suppliers_health if s.outage_active)} supplier outages."
             ),
@@ -686,10 +699,14 @@ async def build_inventory_dashboard(
     forecasts = await compute_all_forecasts(session, horizon_hours=settings.forecast_horizon_hours, now=ref_now)
 
     hubs = (await session.execute(select(Hub).order_by(Hub.id))).scalars().all()
+    states = await hub_states(session)
+    active_ids = await active_hub_ids(session)
+    deletable_ids = await deletable_custom_hub_ids(session)
     hubs_by_id = {h.id: h for h in hubs}
     skus = (await session.execute(select(SKU).order_by(SKU.id))).scalars().all()
     skus_by_id = {s.id: s for s in skus}
     items = (await session.execute(select(InventoryItem).order_by(InventoryItem.id))).scalars().all()
+    items = [item for item in items if item.hub_id in active_ids]
     suppliers_health = await compute_supplier_health(session)
 
     item_outs: list[InventoryItemOut] = []
@@ -819,6 +836,9 @@ async def build_inventory_dashboard(
                 worst_risk_tier=hub_worst[h.id],
                 at_risk_skus=hub_at_risk_count[h.id],
                 total_on_hand=round(hub_total_stock[h.id], 1),
+                active=h.id in active_ids,
+                custom=states[h.id].custom if h.id in states else False,
+                can_delete=h.id in deletable_ids,
             )
             for h in hubs
         ],

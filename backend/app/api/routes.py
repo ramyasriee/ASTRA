@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,6 +10,9 @@ from app.models.schemas import (
     DemandSurgeRequest,
     EventIn,
     EventIngestResult,
+    HubCreateRequest,
+    HubOut,
+    HubUpdateRequest,
     InventoryDashboardResponse,
     InventoryForecastOut,
     LiveTrackingResponse,
@@ -21,6 +24,14 @@ from app.models.schemas import (
     SpeedUpdate,
 )
 from app.models.tables import InventoryItem, RestockRecommendation, SupplierStatus, utc_now
+from app.services.hubs import (
+    HubConflictError,
+    HubNotFoundError,
+    broadcast_inventory,
+    create_hub,
+    delete_unused_hub,
+    update_hub,
+)
 from app.services.ingestion import (
     InvalidEventPayloadError,
     ShipmentNotFoundError,
@@ -290,6 +301,64 @@ async def update_simulator_speed(body: SpeedUpdate, request: Request) -> dict[st
     return {"speed": simulator.speed}
 
 
+@router.post("/api/hubs", response_model=HubOut, status_code=201)
+async def create_operator_hub(
+    body: HubCreateRequest,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> HubOut:
+    try:
+        async with request.app.state.simulator.lock:
+            hub = await create_hub(session, body)
+            await broadcast_inventory(request.app.state.ws_manager, session, request.app.state.settings)
+    except HubConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return HubOut(**{field: getattr(hub, field) for field in ("id", "name", "region", "lat", "lng")}, custom=True, can_delete=True)
+
+
+@router.patch("/api/hubs/{hub_id}", response_model=HubOut)
+async def update_operator_hub(
+    hub_id: str,
+    body: HubUpdateRequest,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> HubOut:
+    try:
+        async with request.app.state.simulator.lock:
+            hub = await update_hub(session, hub_id, body)
+            await broadcast_inventory(request.app.state.ws_manager, session, request.app.state.settings)
+            inventory = await build_inventory_dashboard(session, request.app.state.settings)
+    except HubNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except HubConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return next(h for h in inventory.hubs if h.id == hub.id)
+
+
+@router.delete("/api/hubs/{hub_id}", response_model=HubOut)
+async def delete_operator_hub(
+    hub_id: str,
+    request: Request,
+    cascade: bool = Query(default=False),
+    session: AsyncSession = Depends(get_db_session),
+) -> HubOut:
+    try:
+        async with request.app.state.simulator.lock:
+            inventory = await build_inventory_dashboard(session, request.app.state.settings)
+            existing = next((h for h in inventory.hubs if h.id == hub_id), None)
+            if existing is None:
+                raise HubNotFoundError(f"Hub {hub_id} not found")
+            if not cascade:
+                raise HubConflictError("Review and explicitly confirm deletion of this hub's inventory and demand history")
+            await delete_unused_hub(session, hub_id)
+            await broadcast_inventory(request.app.state.ws_manager, session, request.app.state.settings)
+    except HubNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except HubConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return existing
+
+
 @router.get("/api/inventory", response_model=InventoryDashboardResponse)
 async def get_inventory_dashboard(
     request: Request,
@@ -361,6 +430,8 @@ async def approve_restock(
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {
         "action": "approved",
         "recommendation_id": rec.id,
@@ -469,6 +540,15 @@ async def chaos_demand_surge(
             )
         )
     ).scalar_one_or_none()
+    from app.services.hubs import get_hub
+
+    try:
+        await get_hub(session, body.hub_id, require_active=True)
+    except HubNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except HubConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     if item is None:
         raise HTTPException(status_code=404, detail=f"Inventory item {body.hub_id}:{body.sku_id} not found")
 

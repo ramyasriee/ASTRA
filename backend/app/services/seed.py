@@ -11,6 +11,7 @@ from app.models.tables import (
     DemandHistory,
     Event,
     Hub,
+    HubState,
     InventoryItem,
     LiveTracking,
     Order,
@@ -402,7 +403,7 @@ SEED_SHIPMENTS = [
 ]
 
 
-async def _populate_cp2_seed_rows(session: AsyncSession, now=None) -> None:
+async def _populate_cp2_seed_rows(session: AsyncSession, now=None, existing_hubs=None, existing_skus=None) -> None:
     """Seed CP2 hubs, canonical SKUs, inventory posture, 30-day history, and shipment links."""
     now = now or utc_now()
     sku_by_id = {sku["id"]: sku for sku in SKUS}
@@ -421,10 +422,30 @@ async def _populate_cp2_seed_rows(session: AsyncSession, now=None) -> None:
         )
 
     for hub in HUBS:
-        session.add(Hub(**hub))
+        if existing_hubs is None:
+            session.add(Hub(**hub))
+        else:
+            existing = next((h for h in existing_hubs if h.id == hub["id"]), None)
+            if existing is None:
+                session.add(Hub(**hub))
+            else:
+                existing.name = hub["name"]
+                existing.region = hub["region"]
+                existing.lat = hub["lat"]
+                existing.lng = hub["lng"]
+                session.add(existing)
 
     for sku in SKUS:
-        session.add(SKU(**sku))
+        if existing_skus is None:
+            session.add(SKU(**sku))
+        else:
+            existing = next((s for s in existing_skus if s.id == sku["id"]), None)
+            if existing is None:
+                session.add(SKU(**sku))
+            else:
+                for field, value in sku.items():
+                    setattr(existing, field, value)
+                session.add(existing)
 
     await session.flush()
 
@@ -492,11 +513,20 @@ async def _populate_cp2_seed_rows(session: AsyncSession, now=None) -> None:
         )
 
 
-async def _populate_seed_rows(session: AsyncSession) -> None:
+async def _populate_seed_rows(session: AsyncSession, existing_hubs=None, existing_suppliers=None, existing_skus=None) -> None:
     now = utc_now()
 
     for sup in SUPPLIERS:
-        session.add(Supplier(**sup))
+        if existing_suppliers is None:
+            session.add(Supplier(**sup))
+        else:
+            existing = next((s for s in existing_suppliers if s.id == sup["id"]), None)
+            if existing is None:
+                session.add(Supplier(**sup))
+            else:
+                existing.name = sup["name"]
+                existing.location = sup["location"]
+                session.add(existing)
 
     for idx, item in enumerate(SEED_SHIPMENTS):
         due_at = now + timedelta(minutes=item["due_offset_min"])
@@ -548,7 +578,7 @@ async def _populate_seed_rows(session: AsyncSession) -> None:
         )
 
     await session.flush()
-    await _populate_cp2_seed_rows(session, now=now)
+    await _populate_cp2_seed_rows(session, now=now, existing_hubs=existing_hubs, existing_skus=existing_skus)
     await session.commit()
 
 
@@ -567,34 +597,58 @@ async def seed_if_empty(session: AsyncSession) -> bool:
 
 
 async def reset_demo_data(session: AsyncSession) -> None:
+    """Reset operational demo data without destroying custom hub configuration.
+
+    Custom hubs and their demand history survive. Seed hubs are restored in place;
+    this avoids a destructive Postgres cascade on custom hub foreign keys.
+    """
+    seeded_hub_ids = {hub["id"] for hub in HUBS}
+    seeded_sku_ids = {sku["id"] for sku in SKUS}
+    seeded_supplier_ids = {supplier["id"] for supplier in SUPPLIERS}
     bind = session.get_bind()
     if bind is not None and bind.dialect.name == "postgresql":
         await session.execute(
             text(
-                "TRUNCATE TABLE agent_runs, restock_recommendations, live_tracking, shipment_route_plans, shipment_inventory_links, "
-                "demand_history, inventory_items, skus, hubs, supplier_statuses, agent_control_state, "
-                "events, shipments, promises, orders, suppliers RESTART IDENTITY CASCADE"
+                "TRUNCATE TABLE agent_runs, restock_recommendations, live_tracking, shipment_route_plans, "
+                "shipment_inventory_links, events, shipments, promises, orders, suppliers, supplier_statuses, "
+                "agent_control_state RESTART IDENTITY CASCADE"
             )
         )
+        await session.execute(delete(DemandHistory).where(DemandHistory.hub_id.in_(seeded_hub_ids)))
+        await session.execute(delete(InventoryItem).where(InventoryItem.hub_id.in_(seeded_hub_ids)))
     else:
         await session.execute(delete(AgentRun))
         await session.execute(delete(RestockRecommendation))
         await session.execute(delete(LiveTracking))
         await session.execute(delete(ShipmentRoutePlan))
         await session.execute(delete(ShipmentInventoryLink))
-        await session.execute(delete(DemandHistory))
-        await session.execute(delete(InventoryItem))
-        await session.execute(delete(SKU))
-        await session.execute(delete(Hub))
+        await session.execute(delete(DemandHistory).where(DemandHistory.hub_id.in_(seeded_hub_ids)))
+        await session.execute(delete(InventoryItem).where(InventoryItem.hub_id.in_(seeded_hub_ids)))
+        await session.execute(delete(HubState).where(HubState.hub_id.in_(seeded_hub_ids)))
         await session.execute(delete(SupplierStatus))
         await session.execute(delete(AgentControlState))
         await session.execute(delete(Event))
         await session.execute(delete(Shipment))
         await session.execute(delete(Promise))
         await session.execute(delete(Order))
-        await session.execute(delete(Supplier))
         await session.flush()
-    await _populate_seed_rows(session)
+    seeded_hubs = (
+        await session.execute(select(Hub).where(Hub.id.in_(seeded_hub_ids)))
+    ).scalars().all()
+    seeded_suppliers = (
+        await session.execute(select(Supplier).where(Supplier.id.in_(seeded_supplier_ids)))
+    ).scalars().all()
+    seeded_skus = (
+        await session.execute(select(SKU).where(SKU.id.in_(seeded_sku_ids)))
+    ).scalars().all()
+    session.expunge_all()
+    await _populate_seed_rows(
+        session,
+        existing_hubs=list(seeded_hubs),
+        existing_suppliers=list(seeded_suppliers),
+        existing_skus=list(seeded_skus),
+    )
+    await session.commit()
 
 
 async def reset_demo_and_broadcast(

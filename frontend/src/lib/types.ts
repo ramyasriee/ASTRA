@@ -103,6 +103,29 @@ export interface HubOut {
   worst_risk_tier: RiskTier
   at_risk_skus: number
   total_on_hand: number
+  active?: boolean
+  custom?: boolean
+  can_delete?: boolean
+}
+
+export interface HubCreateRequest {
+  id: string
+  name: string
+  region: string
+  lat: number
+  lng: number
+  sku_id: string
+  on_hand: number
+  reserved: number
+  daily_burn_baseline: number
+}
+
+export interface HubUpdateRequest {
+  name?: string
+  region?: string
+  lat?: number
+  lng?: number
+  active?: boolean
 }
 
 export interface SKUOut {
@@ -140,6 +163,8 @@ export interface ForecastPoint {
 export interface InventoryForecastOut {
   hub_id: string
   sku_id: string
+  history_days?: number
+  cold_start?: boolean
   hourly_burn_rate: number
   effective_daily_burn: number
   demand_volatility_daily: number

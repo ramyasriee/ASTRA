@@ -196,6 +196,7 @@ export function InventoryPredictorView({
                         {item.hub_id}
                       </span>
                       <span className="font-bold text-[#1E1B18]">{item.sku_name}</span>
+                      {item.forecast.cold_start && <span title="Using configured baseline until real demand history is collected" className="rounded border border-sky-700 bg-sky-100 px-1 py-0.5 font-mono text-[9px] font-bold text-sky-900">COLD START</span>}
                       <span className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${badge.cls}`}>
                         {badge.label}
                       </span>

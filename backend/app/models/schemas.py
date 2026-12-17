@@ -114,6 +114,26 @@ class SpeedUpdate(BaseModel):
     speed: float = Field(..., ge=0.2, le=10.0)
 
 
+class HubCreateRequest(BaseModel):
+    id: str = Field(..., min_length=3, max_length=64, pattern=r"^HUB-[A-Z0-9][A-Z0-9_-]*$")
+    name: str = Field(..., min_length=2, max_length=120)
+    region: str = Field(..., min_length=2, max_length=120)
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lng: float = Field(..., ge=-180.0, le=180.0)
+    sku_id: str
+    on_hand: float = Field(default=0.0, ge=0.0, le=10000000.0)
+    reserved: float = Field(default=0.0, ge=0.0, le=10000000.0)
+    daily_burn_baseline: float = Field(default=0.0, ge=0.0, le=1000000.0)
+
+
+class HubUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    region: str | None = Field(default=None, min_length=2, max_length=120)
+    lat: float | None = Field(default=None, ge=-90.0, le=90.0)
+    lng: float | None = Field(default=None, ge=-180.0, le=180.0)
+    active: bool | None = None
+
+
 class HubOut(BaseModel):
     id: str
     name: str
@@ -123,6 +143,9 @@ class HubOut(BaseModel):
     worst_risk_tier: str = "healthy"
     at_risk_skus: int = 0
     total_on_hand: float = 0.0
+    active: bool = True
+    custom: bool = False
+    can_delete: bool = False
 
 
 class SKUOut(BaseModel):
@@ -160,6 +183,8 @@ class ForecastPoint(BaseModel):
 class InventoryForecastOut(BaseModel):
     hub_id: str
     sku_id: str
+    history_days: int = 30
+    cold_start: bool = False
     hourly_burn_rate: float
     effective_daily_burn: float
     demand_volatility_daily: float

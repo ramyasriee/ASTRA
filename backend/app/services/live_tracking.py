@@ -35,6 +35,7 @@ from app.models.tables import (
     ensure_utc,
     utc_now,
 )
+from app.services.hubs import HubConflictError, HubNotFoundError, get_hub
 from app.services.ingestion import ingest_event, list_shipments_dashboard
 from app.services.routing import (
     OsrmRouter,
@@ -128,7 +129,10 @@ async def create_shipment(
     settings: Settings,
     ws_manager: ConnectionManager | None = None,
 ) -> ShipmentSummary:
-    hub = await session.get(Hub, body.hub_id)
+    try:
+        hub = await get_hub(session, body.hub_id, require_active=True)
+    except (HubNotFoundError, HubConflictError) as exc:
+        raise ShipmentCreationError(str(exc)) from exc
     sku = await session.get(SKU, body.sku_id)
     inventory = (
         await session.execute(
