@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChaosPanel } from '../components/ChaosPanel'
+import { CreateShipmentDialog } from '../components/CreateShipmentDialog'
 import { type ControlRoomTab, HeaderKPI } from '../components/HeaderKPI'
 import { InventoryPredictorView } from '../components/InventoryPredictorView'
 import { LiveMap, type MapFocusRequest } from '../components/LiveMap'
@@ -16,13 +17,15 @@ import {
   chaosResume,
   chaosSilence,
   chaosSupplierOutage,
+  createShipment,
   dismissRestock,
+  releasePhone,
   triggerRestockAgent,
   updateAutopilot,
   updateSimulatorSpeed,
 } from '../lib/api'
 import { STATUS_META } from '../lib/statusMeta'
-import type { AskAgentResponse, ShipmentSummary } from '../lib/types'
+import type { AskAgentResponse, ShipmentCreateRequest, ShipmentSummary } from '../lib/types'
 
 function findExactOrUniqueMatch(shipments: ShipmentSummary[], query: string): ShipmentSummary | null {
   const q = query.trim().toLowerCase()
@@ -71,6 +74,7 @@ export function DashboardPage() {
   const [speed, setSpeed] = useState<number>(1.0)
   const [feedback, setFeedback] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [showCreateShipment, setShowCreateShipment] = useState(false)
   const focusSeqRef = useRef(0)
 
   const focusMapOnShipment = (id: string) => {
@@ -182,6 +186,26 @@ export function DashboardPage() {
 
   const handleDelay = (id: string) =>
     void runAction(`Delayed ${id}`, () => chaosDelay(id))
+
+  const handleCreateShipment = async (body: ShipmentCreateRequest) => {
+    setBusy(true)
+    try {
+      const shipment = await createShipment(body)
+      await refreshFullState()
+      handleSelectShipment(shipment.id)
+      setFeedback(`Created ${shipment.id}: real order and inventory-linked delivery promise`)
+      return shipment
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleReleasePhone = (id: string) =>
+    void runAction(`Released phone ${id}; simulation resumed`, async () => {
+      const shipment = await releasePhone(id)
+      await refreshFullState()
+      return shipment as unknown as Record<string, unknown>
+    })
 
   const handleSilence = (id: string) =>
     void runAction(`Silenced ${id} (will turn SILENT after threshold)`, () => chaosSilence(id))
@@ -300,6 +324,7 @@ export function DashboardPage() {
         )
       : undefined
   const mapSelectedId = focusedId ?? selectedId
+  const livePhoneCount = shipments.filter((s) => s.telemetry_source === 'phone' && s.status !== 'delivered').length
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#F6F1E7] text-[#1E1B18]">
@@ -312,6 +337,8 @@ export function DashboardPage() {
         simulated={simulated}
         connectionState={connectionState}
         lastUpdatedAt={lastUpdatedAt}
+        livePhoneCount={livePhoneCount}
+        onCreateShipment={inventory ? () => setShowCreateShipment(true) : undefined}
       />
 
       {error && (
@@ -392,12 +419,22 @@ export function DashboardPage() {
         />
       )}
 
+      {showCreateShipment && inventory && (
+        <CreateShipmentDialog
+          inventory={inventory}
+          busy={busy}
+          onClose={() => setShowCreateShipment(false)}
+          onCreate={handleCreateShipment}
+        />
+      )}
+
       <ShipmentDrawer
         shipmentId={selectedId}
         liveShipment={liveSelectedShipment}
         linkedInventoryItem={linkedInventoryItem}
         auditTick={selectedId ? (auditTickByShipment[selectedId] ?? 0) : 0}
         onInspectHubInventory={handleInspectHubInventory}
+        onReleasePhone={handleReleasePhone}
         onClose={() => setSelectedId(null)}
       />
     </div>

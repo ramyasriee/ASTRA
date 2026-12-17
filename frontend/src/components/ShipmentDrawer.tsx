@@ -3,6 +3,7 @@ import { AlertCircle, ArrowRight, CheckCircle2, Clock, MapPin, RotateCcw, X } fr
 import { fetchShipmentDetail } from '../lib/api'
 import { formatUtcTime } from '../lib/format'
 import { STATUS_META } from '../lib/statusMeta'
+import { ShipmentSourceBadge } from './ShipmentSourceBadge'
 import type { InventoryItemOut, ShipmentDetailResponse, ShipmentSummary } from '../lib/types'
 
 interface ShipmentDrawerProps {
@@ -11,6 +12,7 @@ interface ShipmentDrawerProps {
   linkedInventoryItem?: InventoryItemOut
   auditTick: number
   onInspectHubInventory?: (hubId: string, itemId: string) => void
+  onReleasePhone?: (shipmentId: string) => void
   onClose: () => void
 }
 
@@ -28,6 +30,7 @@ export function ShipmentDrawer({
   linkedInventoryItem,
   auditTick,
   onInspectHubInventory,
+  onReleasePhone,
   onClose,
 }: ShipmentDrawerProps) {
   const [detail, setDetail] = useState<ShipmentDetailResponse | null>(null)
@@ -85,6 +88,7 @@ export function ShipmentDrawer({
               </span>
             )}
           </div>
+          {shipment && <div className="mt-1"><ShipmentSourceBadge source={shipment.telemetry_source} /></div>}
           {shipment && <div className="text-xs font-semibold text-[#5C5248]">{shipment.customer}</div>}
         </div>
         <button
@@ -139,7 +143,19 @@ export function ShipmentDrawer({
             <div className="flex items-center gap-1 pt-1 font-mono text-[11px] text-[#5C5248]">
               <MapPin className="h-3.5 w-3.5" />
               {shipment.last_lat.toFixed(4)}, {shipment.last_lng.toFixed(4)}
+              {shipment.gps_accuracy_m != null && <span className="ml-2">±{Math.round(shipment.gps_accuracy_m)}m GPS</span>}
             </div>
+            {shipment.status !== 'delivered' && (
+              <div className="rounded border border-cyan-800 bg-cyan-100 p-2">
+                <div className="font-mono text-[10px] font-black uppercase text-cyan-950">Phone driver link</div>
+                <a className="block truncate font-mono text-[11px] font-bold text-cyan-950 underline" target="_blank" rel="noreferrer" href={`/driver/${encodeURIComponent(shipment.id)}`}>
+                  {window.location.origin}/driver/{shipment.id}
+                </a>
+                {shipment.telemetry_source === 'phone' && onReleasePhone && (
+                  <button type="button" onClick={() => onReleasePhone(shipment.id)} className="mt-1 cursor-pointer text-[11px] font-bold text-[#6E532C] underline">Release phone &amp; resume simulation</button>
+                )}
+              </div>
+            )}
           </div>
         )}
 

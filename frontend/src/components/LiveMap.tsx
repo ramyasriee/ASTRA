@@ -168,11 +168,18 @@ export function LiveMap({
     const target = shipmentsRef.current.find((s) => s.id === focusRequest.id)
     if (!target) return
 
-    map.flyTo({
-      center: [target.last_lng, target.last_lat],
-      zoom: 11.8,
-      duration: 850,
-    })
+    if (target.telemetry_source === 'phone' && target.destination_lat != null && target.destination_lng != null) {
+      map.fitBounds([
+        [Math.min(target.last_lng, target.destination_lng), Math.min(target.last_lat, target.destination_lat)],
+        [Math.max(target.last_lng, target.destination_lng), Math.max(target.last_lat, target.destination_lat)],
+      ], { padding: 80, maxZoom: 13, duration: 850 })
+    } else {
+      map.flyTo({
+        center: [target.last_lng, target.last_lat],
+        zoom: 11.8,
+        duration: 850,
+      })
+    }
   }, [focusRequest])
 
   // Reset map viewport when requested
@@ -203,6 +210,7 @@ export function LiveMap({
 
     for (const shipment of shipments) {
       const color = STATUS_META[shipment.status].color
+      const isLivePhone = shipment.telemetry_source === 'phone'
       const isSelected = shipment.id === selectedId
       let marker = markersRef.current.get(shipment.id)
 
@@ -218,6 +226,7 @@ export function LiveMap({
           <span class="marker-label pointer-events-none absolute left-5 whitespace-nowrap rounded bg-[#1E1B18]/90 px-1.5 py-0.5 text-[10px] font-bold text-[#F6F1E7] shadow">
             ${shipment.id}
           </span>
+          ${isLivePhone ? '<span class="live-phone-badge pointer-events-none absolute -top-5 whitespace-nowrap rounded border border-cyan-300 bg-cyan-950 px-1 py-0.5 text-[8px] font-black text-cyan-100">LIVE GPS</span>' : ''}
         `
         el.addEventListener('click', (e) => {
           e.stopPropagation()
@@ -233,6 +242,15 @@ export function LiveMap({
       }
 
       const el = marker.getElement()
+      let liveBadge = el.querySelector('.live-phone-badge') as HTMLElement | null
+      if (isLivePhone && !liveBadge) {
+        liveBadge = document.createElement('span')
+        liveBadge.className = 'live-phone-badge pointer-events-none absolute -top-5 whitespace-nowrap rounded border border-cyan-300 bg-cyan-950 px-1 py-0.5 text-[8px] font-black text-cyan-100'
+        liveBadge.textContent = 'LIVE GPS'
+        el.appendChild(liveBadge)
+      } else if (!isLivePhone && liveBadge) {
+        liveBadge.remove()
+      }
       const dot = el.querySelector('.marker-dot') as HTMLElement | null
       if (dot) {
         dot.style.background = color

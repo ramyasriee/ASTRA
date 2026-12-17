@@ -184,6 +184,27 @@ class ShipmentInventoryLink(Base):
     credited: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
+class LiveTracking(Base):
+    """Phone ownership and destination telemetry for real-driver shipments."""
+
+    __tablename__ = "live_tracking"
+
+    shipment_id: Mapped[str] = mapped_column(
+        ForeignKey("shipments.id", ondelete="CASCADE"), primary_key=True
+    )
+    destination_lat: Mapped[float] = mapped_column(Float, nullable=False)
+    destination_lng: Mapped[float] = mapped_column(Float, nullable=False)
+    origin_lat: Mapped[float] = mapped_column(Float, nullable=False)
+    origin_lng: Mapped[float] = mapped_column(Float, nullable=False)
+    device_label: Mapped[str] = mapped_column(String(80), nullable=False, default="Live phone")
+    accuracy_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    last_ping_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_lat: Mapped[float] = mapped_column(Float, nullable=False)
+    last_lng: Mapped[float] = mapped_column(Float, nullable=False)
+    last_movement_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 class RestockRecommendation(Base):
     """Agent-generated restock recommendation comparing supplier vs inter-hub transfer."""
 

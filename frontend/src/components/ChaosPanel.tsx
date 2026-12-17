@@ -37,6 +37,7 @@ export function ChaosPanel({
   const targetShipment = shipments.find((s) => s.id === targetId)
   const isTargetDelivered = targetShipment?.status === 'delivered'
   const isTargetSilent = targetShipment?.status === 'silent'
+  const isLivePhone = targetShipment?.telemetry_source === 'phone'
 
   return (
     <section className="manila-card rounded-lg p-3">
@@ -63,9 +64,9 @@ export function ChaosPanel({
 
           <button
             type="button"
-            disabled={!targetId || busy || isTargetDelivered}
+            disabled={!targetId || busy || isTargetDelivered || isLivePhone}
             onClick={() => onDelay(targetId)}
-            title={isTargetDelivered ? 'Delivered shipments cannot be delayed' : undefined}
+            title={isLivePhone ? 'Live phone: stop moving to create a real delay' : isTargetDelivered ? 'Delivered shipments cannot be delayed' : undefined}
             className="flex cursor-pointer items-center gap-1.5 rounded border border-red-800 bg-red-700 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Zap className="h-3.5 w-3.5" /> Delay Truck
@@ -73,9 +74,9 @@ export function ChaosPanel({
 
           <button
             type="button"
-            disabled={!targetId || busy || isTargetDelivered}
+            disabled={!targetId || busy || isTargetDelivered || isLivePhone}
             onClick={() => onSilence(targetId)}
-            title={isTargetDelivered ? 'Delivered shipments cannot be silenced' : undefined}
+            title={isLivePhone ? 'Live phone: stop GPS to observe real silence' : isTargetDelivered ? 'Delivered shipments cannot be silenced' : undefined}
             className="flex cursor-pointer items-center gap-1.5 rounded border border-amber-800 bg-amber-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Radio className="h-3.5 w-3.5" /> Silence Truck

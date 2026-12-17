@@ -1,5 +1,7 @@
 import { DashboardPage } from './pages/DashboardPage'
+import { DriverPage, driverShipmentId } from './pages/DriverPage'
 
 export default function App() {
-  return <DashboardPage />
+  const shipmentId = driverShipmentId()
+  return shipmentId ? <DriverPage shipmentId={shipmentId} /> : <DashboardPage />
 }

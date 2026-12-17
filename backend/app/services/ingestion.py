@@ -21,6 +21,7 @@ from app.models.schemas import (
 from app.models.tables import (
     Event,
     InventoryItem,
+    LiveTracking,
     Order,
     Promise,
     RestockRecommendation,
@@ -50,6 +51,7 @@ def _shipment_base_query():
 def _to_shipment_summary(
     shipment: Shipment,
     link: ShipmentInventoryLink | None = None,
+    live: LiveTracking | None = None,
 ) -> ShipmentSummary:
     order = shipment.order
     promise = order.promise
@@ -76,6 +78,11 @@ def _to_shipment_summary(
         shipment_kind=link.shipment_kind if link is not None else "customer_delivery",
         hub_id=link.hub_id if link is not None else None,
         sku_id=link.sku_id if link is not None else None,
+        telemetry_source="phone" if live is not None else "simulated",
+        device_label=live.device_label if live is not None else None,
+        gps_accuracy_m=live.accuracy_m if live is not None else None,
+        destination_lat=live.destination_lat if live is not None else (shipment.route[-1][0] if shipment.route else None),
+        destination_lng=live.destination_lng if live is not None else (shipment.route[-1][1] if shipment.route else None),
     )
 
 
@@ -124,7 +131,10 @@ async def list_shipments_dashboard(session: AsyncSession) -> DashboardResponse:
     result = await session.execute(stmt)
     rows = result.scalars().all()
     links_map = await _load_links_by_shipment(session, [s.id for s in rows])
-    shipments = [_to_shipment_summary(s, links_map.get(s.id)) for s in rows]
+    from app.services.live_tracking import live_tracking_map
+
+    live_map = await live_tracking_map(session)
+    shipments = [_to_shipment_summary(s, links_map.get(s.id), live_map.get(s.id)) for s in rows]
     return DashboardResponse(
         simulated=True,
         kpis=compute_kpis(shipments),
@@ -173,6 +183,7 @@ async def get_shipment_detail(session: AsyncSession, shipment_id: str) -> Shipme
         raise ShipmentNotFoundError(shipment_id)
 
     links_map = await _load_links_by_shipment(session, [shipment.id])
+    live = await session.get(LiveTracking, shipment_id)
     events = [
         EventOut(
             event_id=str(ev.event_id),
@@ -186,7 +197,7 @@ async def get_shipment_detail(session: AsyncSession, shipment_id: str) -> Shipme
     ]
     return ShipmentDetailResponse(
         simulated=True,
-        shipment=_to_shipment_summary(shipment, links_map.get(shipment.id)),
+        shipment=_to_shipment_summary(shipment, links_map.get(shipment.id), live),
         events=events,
     )
 

@@ -19,7 +19,7 @@ Paper shipments go dark, suppliers stall, and customer demand surges. PaperTrail
 - **Data Science Shortage Predictor (`NumPy`):** Holt double exponential smoothing + variance-based dynamic safety stock ($z \cdot \sigma \cdot \sqrt{L}$) blended with risk-weighted CP1 inbound ETAs (`on_time=1.0`, `at_risk=0.65`, `silent=0.25 + 12h penalty`) producing `P50`/`P90` depletion curves, runway hours, and `stockout_probability`.
 - **Hybrid Autonomous Restock Agent (`Observe → Predict → Optimize → Act`):** Evaluates supplier reorders (`SUP-01`–`SUP-05`, penalized by delays/outages) vs. surplus peer-hub transfers, logs structured tool-use traces, supports **Approve & Dispatch** (spawning live `SHP-2xx` trucks onto the map) plus an **Autopilot** guardrail toggle, and optionally enriches rationales / **"Ask Ops Agent"** briefings via `GEMINI_API_KEY` or `OPENAI_API_KEY` with zero-key deterministic fallback.
 - **Two-Mode Control Room UI:** Cream paper + manila-folder UI pairing **Dispatch & Map** (MapLibre GL with truck & hub health pins, Chaos Controls) with **Inventory & Agent** (Hub × SKU risk matrix, SVG `P50`/`P90` forecast chart, Restock Queue, Agent traces, and Ask Ops Agent).
-- **Simulated data transparency:** All telemetry and inventory burn are labeled `Simulated Feed` in the UI and `"simulated": true` in API/WS payloads.
+- **Real phone GPS + transparent demo data:** Create a shipment in the control room, open its `/driver/{shipment_id}` link on a phone, and stream actual browser GPS. Phone-owned shipments are excluded from simulated GPS and labeled `LIVE GPS`; unassigned trucks remain labeled `DEMO SIM`.
 
 ---
 
@@ -28,8 +28,10 @@ Paper shipments go dark, suppliers stall, and customer demand surges. PaperTrail
 ```mermaid
 flowchart LR
     Sim["Simulator + Burn Clock<br/>(gps_ping, delivered, live burn)"] -->|HTTP POST| API["FastAPI API<br/>(/api/events, /api/inventory, /api/restocks, /api/chaos)"]
+    Phone["Phone Browser<br/>/driver/SHIPMENT-ID"] -->|Real GPS every 5s| Live["Live Telemetry<br/>/api/live/ID/connect,ping,deliver"]
+    Live --> Ing
     API --> Ing["Ingestion & Silence Monitor<br/>(ingestion.py)"]
-    Ing --> DB[("SQLite / Supabase Postgres<br/>CP1: suppliers, orders, promises, shipments, events<br/>CP2: hubs, skus, inventory_items, demand_history,<br/>shipment_inventory_links, restock_recommendations, agent_runs")]
+    Ing --> DB[("SQLite / Supabase Postgres<br/>CP1: suppliers, orders, promises, shipments, events<br/>CP2: hubs, skus, inventory_items, demand_history,<br/>shipment_inventory_links, restock_recommendations, agent_runs<br/>Live: live_tracking")]
     DB --> Pred["NumPy Shortage Predictor<br/>(Holt smoothing + P50/P90 + inbound risk)"]
     Pred --> Agent["Hybrid Restock Agent<br/>(Suppliers vs Hub Transfers + Optional LLM)"]
     Agent -->|Approve / Autopilot| Sim
@@ -54,6 +56,7 @@ flowchart LR
 │   │   ├── models/tables.py         # CP1 + additive CP2 SQLAlchemy ORM
 │   │   ├── models/schemas.py        # Pydantic contracts for shipments, forecasts & agent
 │   │   ├── services/ingestion.py    # Idempotent ingestion, inventory crediting, silence timer
+│   │   ├── services/live_tracking.py# Shipment creation, phone ownership, real GPS ETA
 │   │   ├── services/predictor.py    # NumPy Holt demand forecasting & P50/P90 curves
 │   │   ├── services/restock_agent.py# Observe->Predict->Optimize->Act & live dispatch
 │   │   ├── services/llm_advisor.py  # Optional Gemini/OpenAI advisor with deterministic fallback
@@ -66,7 +69,8 @@ flowchart LR
 │   ├── tests/
 │   │   ├── test_vertical_slice.py
 │   │   ├── test_cp1_acceptance.py
-│   │   └── test_cp2_inventory_predictor.py
+│   │   ├── test_cp2_inventory_predictor.py
+│   │   └── test_live_tracking.py    # Real phone, creation, ETA, release & reset
 │   ├── pytest.ini
 │   └── requirements.txt
 ├── frontend/
@@ -76,7 +80,7 @@ flowchart LR
 │   │   │                            # InventoryPredictorView, ForecastChart, RestockAgentPanel
 │   │   ├── hooks/                   # useLiveShipments (WS state_sync + shipment_updated + inventory_updated)
 │   │   ├── lib/                     # API/WS URL derivation, types, status metadata, UTC formatters
-│   │   ├── pages/                   # DashboardPage
+│   │   ├── pages/                   # DashboardPage + DriverPage (real phone GPS)
 │   │   ├── test/setup.ts
 │   │   └── App.tsx
 │   ├── vercel.json
@@ -113,6 +117,7 @@ cp .env.example .env
 | `SIMULATOR_ENABLED` | `true` | Enables/disables the in-process simulator (silence timer stays active) |
 | `SIMULATOR_SPEED` | `1.0` | Simulator route & burn speed multiplier (`0.2`–`10.0`) |
 | `SIMULATOR_TICK_SECONDS` | `1.5` | Seconds between simulator ping ticks |
+| `LIVE_DEFAULT_SPEED_KMH` | `20` | Server-side straight-line ETA speed for real phone telemetry; stationary time adds delay |
 | `INVENTORY_HOURS_PER_TICK` | `0.25` | Simulated inventory burn hours advanced per simulator tick |
 | `FORECAST_HORIZON_HOURS` | `48` | Lookahead horizon (hours) for P50/P90 shortage forecasting |
 | `AUTOPILOT_ENABLED` | `false` | Initial Autopilot policy state for critical restocks |
@@ -139,7 +144,7 @@ python -m venv .venv
 # source .venv/bin/activate
 
 pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 To run on a custom port (e.g., `9000`), set `PORT=9000` so the in-process simulator targets `http://127.0.0.1:9000`:
 ```powershell
@@ -174,6 +179,23 @@ npm run build
 
 ---
 
+## Real Phone GPS Demo
+
+This branch adds a real telemetry path without replacing the existing demo simulator. **Coordinates, timestamps, accuracy, and stationary time come from the phone; ETA is a server-side straight-line estimate at `LIVE_DEFAULT_SPEED_KMH`, not road traffic.** Unassigned shipments continue using the simulator and are labeled `DEMO SIM`.
+
+1. Open the control room and click **New Shipment**.
+2. Choose a customer, supplier origin, stocked destination hub/SKU, quantity, coordinates, and promised time. The API creates the existing `Order → Promise → Shipment → ShipmentInventoryLink` records.
+3. Copy the returned `/driver/SHP-3xx` link to a phone. You can also open any existing shipment's drawer and use its driver link.
+4. On the phone, allow **precise location**, enter a device label, and tap **Start Live Delivery**. Keep the browser open and screen on.
+5. The dashboard shows `LIVE GPS`, real coordinates/accuracy, ETA, and the `driver_connected → gps_ping` event trail. The simulator no longer writes GPS for that shipment.
+6. Stop moving: after 20m movement threshold, stationary seconds accumulate and move ETA later. If ETA passes the unchanged promised time, status becomes `AT RISK` and CP2 risk/restock logic runs normally. Stopping GPS triggers the existing silence timer.
+7. Tap **Confirm Delivered & Credit Stock** to record delivery and credit the linked hub exactly once. The drawer shows the proof timeline.
+8. If needed, use **Release phone & resume simulation** in the shipment drawer. **Reset Demo** deletes operator-created shipments and phone claims and restores the 15 seeded shipments.
+
+For local phone testing, run the backend with `--host 0.0.0.0`, set `VITE_API_URL=http://<your-computer-LAN-IP>:8000`, add `http://<your-computer-LAN-IP>:5173` to `CORS_ORIGINS`, and open `http://<your-computer-LAN-IP>:5173/driver/SHP-101` on the same Wi-Fi. Production HTTPS is recommended because mobile browsers restrict precise geolocation on insecure origins.
+
+---
+
 ## End-to-End Demo Walkthrough (CP1 + CP2)
 
 1. **Live Truck Movement & Hub Pins (CP1 + CP2):** Open `http://localhost:5173`. Trucks drive across Bengaluru & Karnataka while bordered `HUB` pins display each regional hub's stock health.
@@ -190,7 +212,12 @@ npm run build
 ### REST Endpoints
 - `GET /health` — Health check (`{"status": "ok"}`)
 - `POST /api/events` — Idempotent event ingestion (`EventIn` -> `EventIngestResult`; `404` unknown shipment, `422` invalid/out-of-range coords or ETA; credits inventory once on `delivered`)
-- `GET /api/shipments` — All active & seeded shipments (`shipment_kind`, `hub_id`, `sku_id`) + KPIs
+- `GET /api/shipments` — All active & seeded shipments (`shipment_kind`, `hub_id`, `sku_id`, `telemetry_source`) + KPIs
+- `POST /api/shipments` — Create an operator order/promise/shipment with destination inventory link (`201`, `422` invalid hub/SKU/supplier)
+- `POST /api/live/{id}/connect` — Attach a phone to a shipment and ingest its first real GPS fix
+- `POST /api/live/{id}/ping` — Ingest real coordinates/accuracy, compute straight-line ETA including stationary time, broadcast CP1/CP2 updates
+- `POST /api/live/{id}/deliver` — Confirm phone delivery through the existing single-credit inventory flow
+- `POST /api/live/{id}/release` — Release phone ownership and allow simulator recovery
 - `GET /api/shipments/{id}` — Shipment details + chronological append-only `events` timeline
 - `GET /api/inventory` — Full CP2 dashboard snapshot (hubs, SKUs, suppliers, inventory items with forecasts, restock recommendations, `AgentRun` traces, autopilot policy)
 - `GET /api/inventory/{hub_id}/{sku_id}/forecast` — Hourly `P50`/`P90` depletion curve and drivers
@@ -228,5 +255,7 @@ npm run build
 
 ## Known Limitations
 - **Single-instance in-memory simulator & WS manager:** Designed for single-process deployment (per CP1 constraints); horizontal multi-worker scaling would require shared state/pubsub.
-- **No live Supabase Postgres run yet:** Postgres compatibility (`asyncpg`, `PG_UUID`, `JSONB`, `sslmode` parsing) is implemented and unit-tested, but requires a live `DATABASE_URL` for end-to-end verification against Supabase.
+- **Phone browser limitations:** Keep the driver page in the foreground with location enabled; mobile OS/browser policies may pause GPS when locked/backgrounded. A wake lock is requested where supported. Render cold starts may delay the first upload; the page retries and reconnects automatically.
+- **ETA and scope:** Real GPS uses a straight-line distance estimate at configured speed, not road routing or live traffic. These endpoints are demo/public by design; add authentication before using them for real customer operations.
+- **Supabase:** Existing CP1/CP2 Postgres compatibility and deployed behavior have been verified. This new `live_tracking` branch must be deployed and smoke-tested before claiming its phone flow is verified on Supabase.
 - **Frontend tests mock `maplibre-gl`:** React/Vitest tests verify UI, KPIs, drawer, Chaos Panel, and WS reconnect in `jsdom`; WebGL map rendering should be visually verified in Chrome.

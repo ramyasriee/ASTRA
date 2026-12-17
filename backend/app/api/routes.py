@@ -12,8 +12,12 @@ from app.models.schemas import (
     EventIngestResult,
     InventoryDashboardResponse,
     InventoryForecastOut,
+    LiveTrackingResponse,
+    PhoneTelemetryRequest,
     RestockApproveRequest,
+    ShipmentCreateRequest,
     ShipmentDetailResponse,
+    ShipmentSummary,
     SpeedUpdate,
 )
 from app.models.tables import InventoryItem, RestockRecommendation, SupplierStatus, utc_now
@@ -28,6 +32,16 @@ from app.services.ingestion import (
     list_shipments_dashboard,
 )
 from app.services.llm_advisor import answer_ops_query
+from app.services.live_tracking import (
+    LiveTrackingError,
+    ShipmentCreationError,
+    connect_phone,
+    create_shipment,
+    deliver_phone_shipment,
+    get_live_tracking,
+    release_phone,
+    send_phone_ping,
+)
 from app.services.restock_agent import (
     build_inventory_dashboard,
     dispatch_restock_order,
@@ -71,6 +85,24 @@ async def post_event(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.post("/api/shipments", response_model=ShipmentSummary, status_code=201)
+async def create_operator_shipment(
+    body: ShipmentCreateRequest,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> ShipmentSummary:
+    try:
+        async with request.app.state.simulator.lock:
+            return await create_shipment(
+                session,
+                body,
+                request.app.state.settings,
+                ws_manager=request.app.state.ws_manager,
+            )
+    except ShipmentCreationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.get("/api/shipments", response_model=DashboardResponse)
 async def get_shipments(
     session: AsyncSession = Depends(get_db_session),
@@ -89,8 +121,86 @@ async def get_shipment(
         raise HTTPException(status_code=404, detail=f"Shipment {exc} not found") from exc
 
 
+@router.post("/api/live/{shipment_id}/connect", response_model=LiveTrackingResponse)
+async def live_connect(
+    shipment_id: str,
+    body: PhoneTelemetryRequest,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> LiveTrackingResponse:
+    try:
+        return await connect_phone(
+            session, shipment_id, body, request.app.state.settings, request.app.state.ws_manager
+        )
+    except LiveTrackingError as exc:
+        status = 409 if "delivered" in str(exc) else 404
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+
+@router.post("/api/live/{shipment_id}/ping", response_model=LiveTrackingResponse)
+async def live_ping(
+    shipment_id: str,
+    body: PhoneTelemetryRequest,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> LiveTrackingResponse:
+    try:
+        return await send_phone_ping(
+            session,
+            shipment_id,
+            body,
+            request.app.state.settings,
+            request.app.state.ws_manager,
+            request.app.state.simulator,
+        )
+    except LiveTrackingError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/api/live/{shipment_id}/deliver", response_model=LiveTrackingResponse)
+async def live_deliver(
+    shipment_id: str,
+    body: PhoneTelemetryRequest,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> LiveTrackingResponse:
+    try:
+        return await deliver_phone_shipment(
+            session,
+            shipment_id,
+            body,
+            request.app.state.settings,
+            request.app.state.ws_manager,
+            request.app.state.simulator,
+        )
+    except LiveTrackingError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/api/live/{shipment_id}/release", response_model=ShipmentSummary)
+async def live_release(
+    shipment_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> ShipmentSummary:
+    try:
+        return await release_phone(
+            session,
+            shipment_id,
+            request.app.state.settings,
+            request.app.state.ws_manager,
+            request.app.state.simulator,
+        )
+    except LiveTrackingError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @router.post("/api/chaos/delay/{shipment_id}")
-async def chaos_delay(shipment_id: str, request: Request) -> dict[str, object]:
+async def chaos_delay(
+    shipment_id: str, request: Request, session: AsyncSession = Depends(get_db_session)
+) -> dict[str, object]:
+    if await get_live_tracking(session, shipment_id) is not None:
+        raise HTTPException(status_code=409, detail="Live phone shipment: stop moving to create a real delay")
     simulator = request.app.state.simulator
     try:
         result = await simulator.delay_shipment(shipment_id)
@@ -110,6 +220,8 @@ async def chaos_silence(
     request: Request,
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, object]:
+    if await get_live_tracking(session, shipment_id) is not None:
+        raise HTTPException(status_code=409, detail="Live phone shipment: stop GPS to observe real silence")
     try:
         status = await ensure_shipment_exists(session, shipment_id)
     except ShipmentNotFoundError as exc:

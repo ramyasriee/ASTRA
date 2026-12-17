@@ -5,7 +5,9 @@ import {
   Boxes,
   CheckCircle2,
   Map as MapIcon,
+  PackagePlus,
   Radio,
+  Smartphone,
   Wifi,
   WifiOff,
 } from 'lucide-react'
@@ -23,6 +25,8 @@ interface HeaderKPIProps {
   simulated: boolean
   connectionState: ConnectionState
   lastUpdatedAt: string | null
+  livePhoneCount?: number
+  onCreateShipment?: () => void
 }
 
 export function HeaderKPI({
@@ -34,6 +38,8 @@ export function HeaderKPI({
   simulated,
   connectionState,
   lastUpdatedAt,
+  livePhoneCount = 0,
+  onCreateShipment,
 }: HeaderKPIProps) {
   const isConnected = connectionState === 'connected'
   const atRiskSkuCount = inventoryKpis
@@ -54,7 +60,7 @@ export function HeaderKPI({
             </h1>
             {simulated && (
               <span className="rounded border border-[#8C6D3F] bg-[#F8EED8] px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#6E532C]">
-                Simulated Feed
+                Live + Demo Feed
               </span>
             )}
           </div>
@@ -65,6 +71,14 @@ export function HeaderKPI({
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
+        {onCreateShipment && (
+          <button type="button" onClick={onCreateShipment} className="flex cursor-pointer items-center gap-1.5 rounded border-2 border-[#1E1B18] bg-[#1E1B18] px-3 py-1.5 text-xs font-bold text-[#F6F1E7] hover:bg-[#3A3128]">
+            <PackagePlus className="h-4 w-4" /> New Shipment
+          </button>
+        )}
+        <div title="Shipments receiving real phone GPS" className={`flex items-center gap-1.5 rounded border px-3 py-1.5 font-mono text-xs font-black uppercase ${livePhoneCount > 0 ? 'border-cyan-800 bg-cyan-100 text-cyan-950' : 'border-[#D4BC8B] bg-[#F6F1E7] text-[#5C5248]'}`}>
+          <Smartphone className="h-4 w-4" /> {livePhoneCount} Live Phone{livePhoneCount === 1 ? '' : 's'}
+        </div>
         <div className="flex items-center gap-2 rounded border border-[#D4BC8B] bg-[#F6F1E7] px-3 py-1.5 text-xs">
           {isConnected ? (
             <Wifi className="h-3.5 w-3.5 text-emerald-700" />

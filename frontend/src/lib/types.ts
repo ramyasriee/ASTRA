@@ -1,5 +1,6 @@
 export type ShipmentStatus = 'on_time' | 'at_risk' | 'silent' | 'delivered'
 export type ShipmentKind = 'customer_delivery' | 'supplier_restock' | 'hub_transfer'
+export type TelemetrySource = 'simulated' | 'phone'
 export type RiskTier = 'healthy' | 'watch' | 'critical' | 'stocked_out'
 
 export interface ShipmentSummary {
@@ -24,6 +25,37 @@ export interface ShipmentSummary {
   shipment_kind?: ShipmentKind
   hub_id?: string | null
   sku_id?: string | null
+  telemetry_source?: TelemetrySource
+  device_label?: string | null
+  gps_accuracy_m?: number | null
+  destination_lat?: number | null
+  destination_lng?: number | null
+}
+
+export interface ShipmentCreateRequest {
+  customer: string
+  hub_id: string
+  sku_id: string
+  quantity: number
+  destination_lat: number
+  destination_lng: number
+  destination: string
+  supplier_id?: string
+  promised_in_minutes: number
+}
+
+export interface LiveTrackingResponse {
+  shipment: ShipmentSummary
+  ingest_status: string | null
+  remaining_km: number | null
+}
+
+export interface PhonePosition {
+  lat: number
+  lng: number
+  accuracy: number
+  client_time: string
+  device_label: string
 }
 
 export interface DashboardKPIs {
