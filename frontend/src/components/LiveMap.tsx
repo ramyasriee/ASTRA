@@ -135,16 +135,25 @@ export function LiveMap({
         type: 'geojson',
         data: { type: 'FeatureCollection', features: [] },
       })
+      const routePaint: maplibregl.LineLayerSpecification['paint'] = {
+        'line-color': ['get', 'color'],
+        'line-width': ['case', ['boolean', ['get', 'selected'], false], 3.5, 1.5],
+        'line-opacity': ['case', ['boolean', ['get', 'selected'], false], 0.95, 0.4],
+      }
+      // line-dasharray does not support data-driven expressions in MapLibre.
       map.addLayer({
-        id: 'routes-line',
+        id: 'routes-road-line',
         type: 'line',
         source: 'routes',
-        paint: {
-          'line-color': ['get', 'color'],
-          'line-width': ['case', ['boolean', ['get', 'selected'], false], 3.5, 1.5],
-          'line-opacity': ['case', ['boolean', ['get', 'selected'], false], 0.95, 0.4],
-          'line-dasharray': ['case', ['boolean', ['get', 'roadRoute'], false], ['literal', [1, 0]], ['literal', [2, 2]]],
-        },
+        filter: ['==', ['get', 'roadRoute'], true],
+        paint: routePaint,
+      })
+      map.addLayer({
+        id: 'routes-fallback-line',
+        type: 'line',
+        source: 'routes',
+        filter: ['==', ['get', 'roadRoute'], false],
+        paint: { ...routePaint, 'line-dasharray': [2, 2] },
       })
       syncRouteLines(map)
     })
