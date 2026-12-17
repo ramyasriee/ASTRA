@@ -14,6 +14,7 @@ export function humanize(value: string): string {
 }
 
 export function readableRisk(driver: string): string {
+  if (/projected balance|reorder point|deficit/i.test(driver)) return 'Stock is expected to fall below the level needed for upcoming demand.'
   if (/silent/i.test(driver)) return 'A delivery has stopped sending location updates.'
   if (/at.risk|delayed/i.test(driver)) return 'An incoming delivery may arrive later than expected.'
   if (/outage/i.test(driver)) return 'A supplier is currently unavailable.'

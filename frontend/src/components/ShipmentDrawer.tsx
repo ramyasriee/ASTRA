@@ -46,7 +46,10 @@ export function ShipmentDrawer({ shipmentId, liveShipment, linkedInventoryItem, 
   const shipment = liveShipment ?? detail?.shipment
   if (!shipmentId || !shipment) return null
   const deltaMin = Math.round((new Date(shipment.eta).getTime() - new Date(shipment.due_at).getTime()) / 60000)
-  const events = [...(detail?.events ?? [])].sort((a, b) => a.occurred_at.localeCompare(b.occurred_at)).slice(-6)
+  const chronologicalEvents = [...(detail?.events ?? [])].sort((a, b) => a.occurred_at.localeCompare(b.occurred_at))
+  const events = chronologicalEvents.length > 6
+    ? [chronologicalEvents[0], ...chronologicalEvents.slice(-5)]
+    : chronologicalEvents
   const meta = STATUS_META[shipment.status]
   const driverUrl = `${window.location.origin}/driver/${encodeURIComponent(shipment.id)}`
   const copyLink = async () => {
