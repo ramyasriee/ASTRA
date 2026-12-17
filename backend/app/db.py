@@ -47,8 +47,12 @@ def make_engine(database_url: str) -> AsyncEngine:
         "pool_pre_ping": not is_sqlite,
     }
     if not is_sqlite:
-        kwargs["pool_size"] = 10
-        kwargs["max_overflow"] = 10
+        # Supabase's free session pool observed in production caps clients at 15.
+        # Leave room for health/dashboard requests and external administration;
+        # do not configure 10 + 10 connections against that smaller hard limit.
+        kwargs["pool_size"] = 8
+        kwargs["max_overflow"] = 0
+        kwargs["pool_timeout"] = 30
     engine = create_async_engine(url, **kwargs)
     if is_sqlite:
 

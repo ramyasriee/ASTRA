@@ -6,7 +6,7 @@ import pytest
 
 from app.config import Settings
 from app.main import create_app
-from app.models.tables import Event, ShipmentRoutePlan
+from app.models.tables import AgentRun, Event, ShipmentRoutePlan
 from app.services.routing import OsrmRouter, PlannedRoute, project_route_progress
 from sqlalchemy import select
 
@@ -215,6 +215,34 @@ async def test_seed_backfill_and_restock_use_road_routes_without_moving_phones(t
             assert len(restock["route"]) == 3
             assert restock["route_distance_km"] == 40
             assert restock["route_duration_seconds"] == 3600
+
+
+async def test_postgres_pool_stays_within_supabase_free_session_budget():
+    from app.db import make_engine
+    engine = make_engine("postgresql+asyncpg://user:pass@db.example.supabase.co:5432/postgres")
+    try:
+        assert engine.pool.size() == 8
+        assert engine.pool._max_overflow == 0
+        assert engine.pool._timeout == 30
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_batch_silence_trigger_respects_postgres_identifier_limit(tmp_path):
+    app = create_app(database_url=f"sqlite+aiosqlite:///{tmp_path / 'batch_silence.db'}", start_background_tasks=False)
+    async with app.router.lifespan_context(app):
+        async with app.state.session_factory() as session:
+            from app.services.ingestion import check_silent_shipments
+            marked = await check_silent_shipments(
+                session, threshold_seconds=15, settings=app.state.settings,
+                now=datetime.now(timezone.utc) + timedelta(seconds=20),
+            )
+            assert len(marked) == 15
+            run = (await session.execute(select(AgentRun).order_by(AgentRun.created_at.desc()))).scalars().first()
+            assert run is not None and run.trigger == "silence_detected:15_shipments"
+            assert len(run.trigger) <= AgentRun.__table__.c.trigger.type.length
+            assert len(run.trigger) <= 64
 
 
 @pytest.mark.asyncio

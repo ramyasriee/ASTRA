@@ -480,7 +480,7 @@ async def check_silent_shipments(
 
         await run_restock_agent(
             session=session,
-            trigger=f"silence_detected:{','.join(marked_ids)}",
+            trigger=f"silence_detected:{len(marked_ids)}_shipments",
             settings=resolved_settings,
             simulator=simulator,
             ws_manager=None,

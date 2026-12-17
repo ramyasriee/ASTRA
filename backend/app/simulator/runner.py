@@ -282,7 +282,9 @@ class SimulatorRunner:
                 }
             )
 
-        semaphore = asyncio.Semaphore(8)
+        # Match the database's bounded connection budget on small hosted Postgres
+        # pools instead of opening more concurrent ingestion sessions than allowed.
+        semaphore = asyncio.Semaphore(4)
 
         async def _send(event_body: dict[str, Any]) -> None:
             async with semaphore:
