@@ -360,7 +360,7 @@ export function DashboardPage() {
         <div className="dashboard-grid flex-1">
           <ShipmentList allShipments={shipments} filteredShipments={filteredShipments} focusedId={mapSelectedId} filter={filter} searchQuery={searchQuery} onFilterChange={handleFilterChange} onSearchChange={handleSearchChange} onSearchSubmit={handleSearchSubmit} onSelect={handleSelectShipment} />
           <div className="map-column">
-            <Suspense fallback={<div className="map-shell flex items-center justify-center text-sm text-[var(--muted)]">Loading the delivery map…</div>}>
+            <Suspense fallback={<div className="map-shell flex flex-1 items-center justify-center text-sm text-[var(--muted)]">Loading the delivery map…</div>}>
               <LiveMap shipments={filteredShipments} hubs={inventory?.hubs.filter((hub) => hub.active !== false) ?? []} selectedId={mapSelectedId} focusRequest={focusRequest} resetViewSeq={resetViewSeq} onSelect={handleSelectShipment} onSelectHub={handleSelectHubFromMap} onResetView={handleResetView} />
             </Suspense>
           </div>

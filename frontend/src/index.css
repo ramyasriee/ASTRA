@@ -219,7 +219,7 @@ button:disabled { cursor: not-allowed; }
   .header-summary > :last-child { grid-column: 1 / -1; }
   .summary-item strong { font-size: 15px; }
   .map-column { min-height: 580px; }
-  .map-shell { min-height: 350px; }
+  .map-shell { height: 580px; min-height: 580px; flex: none; }
   .delivery-filters { display: grid; grid-template-columns: 1fr 1fr; }
   .delivery-filter { white-space: nowrap; }
   .scenario-panel > summary > span:last-child { display: none; }
