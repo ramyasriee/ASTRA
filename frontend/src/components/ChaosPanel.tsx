@@ -1,4 +1,4 @@
-import { Copy, Gauge, Radio, RotateCcw, Zap } from 'lucide-react'
+import { Copy, Factory, Flame, Gauge, Play, Radio, RotateCcw, Zap } from 'lucide-react'
 import type { ShipmentSummary } from '../lib/types'
 
 interface ChaosPanelProps {
@@ -9,7 +9,10 @@ interface ChaosPanelProps {
   onSpeedChange: (speed: number) => void
   onDelay: (id: string) => void
   onSilence: (id: string) => void
+  onResume?: (id: string) => void
   onDuplicate: (id: string) => void
+  onDemandSurge?: (hubId: string, skuId: string) => void
+  onSupplierOutage?: (supplierId: string) => void
   onReset: () => void
   feedback: string | null
   busy: boolean
@@ -23,13 +26,17 @@ export function ChaosPanel({
   onSpeedChange,
   onDelay,
   onSilence,
+  onResume,
   onDuplicate,
+  onDemandSurge,
+  onSupplierOutage,
   onReset,
   feedback,
   busy,
 }: ChaosPanelProps) {
   const targetShipment = shipments.find((s) => s.id === targetId)
   const isTargetDelivered = targetShipment?.status === 'delivered'
+  const isTargetSilent = targetShipment?.status === 'silent'
 
   return (
     <section className="manila-card rounded-lg p-3">
@@ -74,6 +81,17 @@ export function ChaosPanel({
             <Radio className="h-3.5 w-3.5" /> Silence Truck
           </button>
 
+          {isTargetSilent && onResume && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onResume(targetId)}
+              className="flex cursor-pointer items-center gap-1.5 rounded border border-emerald-900 bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-emerald-800 disabled:opacity-50"
+            >
+              <Play className="h-3.5 w-3.5" /> Resume Truck
+            </button>
+          )}
+
           <button
             type="button"
             disabled={!targetId || busy}
@@ -82,6 +100,30 @@ export function ChaosPanel({
           >
             <Copy className="h-3.5 w-3.5" /> Send Duplicate Event
           </button>
+
+          {onDemandSurge && targetShipment?.hub_id && targetShipment?.sku_id && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onDemandSurge(targetShipment.hub_id!, targetShipment.sku_id!)}
+              title={`Toggle 3x demand surge on ${targetShipment.hub_id}:${targetShipment.sku_id}`}
+              className="flex cursor-pointer items-center gap-1.5 rounded border border-[#8C6D3F] bg-[#F8EED8] px-2.5 py-1.5 text-xs font-bold text-[#6E532C] transition hover:bg-[#E7D8B9] disabled:opacity-50"
+            >
+              <Flame className="h-3.5 w-3.5" /> Surge {targetShipment.hub_id.replace('HUB-', '')}
+            </button>
+          )}
+
+          {onSupplierOutage && targetShipment?.supplier_id && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onSupplierOutage(targetShipment.supplier_id)}
+              title={`Toggle supplier outage for ${targetShipment.supplier_id}`}
+              className="flex cursor-pointer items-center gap-1.5 rounded border border-[#8C6D3F] bg-[#F8EED8] px-2.5 py-1.5 text-xs font-bold text-[#6E532C] transition hover:bg-[#E7D8B9] disabled:opacity-50"
+            >
+              <Factory className="h-3.5 w-3.5" /> Outage {targetShipment.supplier_id}
+            </button>
+          )}
 
           <button
             type="button"
@@ -100,9 +142,9 @@ export function ChaosPanel({
             id="simulator-speed-range"
             name="simulatorSpeed"
             type="range"
-            min={0.5}
-            max={5}
-            step={0.5}
+            min={0.2}
+            max={10}
+            step={0.2}
             value={speed}
             onChange={(e) => onSpeedChange(parseFloat(e.target.value))}
             className="w-20 accent-[#1E1B18]"

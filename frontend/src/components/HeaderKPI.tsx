@@ -1,16 +1,45 @@
-import { Activity, AlertTriangle, CheckCircle2, Radio, Wifi, WifiOff } from 'lucide-react'
+import {
+  Activity,
+  AlertTriangle,
+  Bot,
+  Boxes,
+  CheckCircle2,
+  Map as MapIcon,
+  Radio,
+  Wifi,
+  WifiOff,
+} from 'lucide-react'
 import { formatUtcTime } from '../lib/format'
-import type { ConnectionState, DashboardKPIs } from '../lib/types'
+import type { ConnectionState, DashboardKPIs, InventoryKPIs } from '../lib/types'
+
+export type ControlRoomTab = 'dispatch' | 'inventory'
 
 interface HeaderKPIProps {
   kpis: DashboardKPIs
+  inventoryKpis?: InventoryKPIs | null
+  autopilotEnabled?: boolean
+  activeTab?: ControlRoomTab
+  onTabChange?: (tab: ControlRoomTab) => void
   simulated: boolean
   connectionState: ConnectionState
   lastUpdatedAt: string | null
 }
 
-export function HeaderKPI({ kpis, simulated, connectionState, lastUpdatedAt }: HeaderKPIProps) {
+export function HeaderKPI({
+  kpis,
+  inventoryKpis,
+  autopilotEnabled = false,
+  activeTab = 'dispatch',
+  onTabChange,
+  simulated,
+  connectionState,
+  lastUpdatedAt,
+}: HeaderKPIProps) {
   const isConnected = connectionState === 'connected'
+  const atRiskSkuCount = inventoryKpis
+    ? inventoryKpis.critical_count + inventoryKpis.stocked_out_count + inventoryKpis.watch_count
+    : 0
+  const pendingRestocks = inventoryKpis?.pending_restocks ?? 0
 
   return (
     <header className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-[#D4BC8B] bg-[#EFE5D1] px-5 py-3">
@@ -79,6 +108,57 @@ export function HeaderKPI({ kpis, simulated, connectionState, lastUpdatedAt }: H
             {kpis.promises_on_track_pct.toFixed(1)}%
           </div>
         </div>
+
+        {onTabChange && (
+          <nav
+            aria-label="Control Room Views"
+            className="flex items-center gap-1 rounded border-2 border-[#1E1B18] bg-[#F6F1E7] p-0.5"
+          >
+            <button
+              type="button"
+              onClick={() => onTabChange('dispatch')}
+              className={`flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 text-xs font-bold transition ${
+                activeTab === 'dispatch'
+                  ? 'bg-[#1E1B18] text-[#F6F1E7]'
+                  : 'text-[#3A3128] hover:bg-[#EFE5D1]'
+              }`}
+            >
+              <MapIcon className="h-3.5 w-3.5" />
+              Dispatch &amp; Map
+            </button>
+            <button
+              type="button"
+              onClick={() => onTabChange('inventory')}
+              className={`flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 text-xs font-bold transition ${
+                activeTab === 'inventory'
+                  ? 'bg-[#1E1B18] text-[#F6F1E7]'
+                  : 'text-[#3A3128] hover:bg-[#EFE5D1]'
+              }`}
+            >
+              <Boxes className="h-3.5 w-3.5" />
+              Inventory &amp; Agent
+              {(atRiskSkuCount > 0 || pendingRestocks > 0) && (
+                <span
+                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-black ${
+                    inventoryKpis && inventoryKpis.critical_count + inventoryKpis.stocked_out_count > 0
+                      ? 'bg-red-700 text-white'
+                      : 'bg-amber-600 text-white'
+                  }`}
+                >
+                  {pendingRestocks > 0 ? pendingRestocks : atRiskSkuCount}
+                </span>
+              )}
+              {autopilotEnabled && (
+                <span
+                  title="Autopilot Enabled"
+                  className="flex items-center gap-0.5 rounded bg-emerald-700 px-1 py-0.5 font-mono text-[9px] font-bold uppercase text-white"
+                >
+                  <Bot className="h-2.5 w-2.5" /> Auto
+                </span>
+              )}
+            </button>
+          </nav>
+        )}
       </div>
     </header>
   )

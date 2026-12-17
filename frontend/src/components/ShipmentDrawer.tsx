@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react'
-import { AlertCircle, CheckCircle2, Clock, MapPin, RotateCcw, X } from 'lucide-react'
+import { AlertCircle, ArrowRight, CheckCircle2, Clock, MapPin, RotateCcw, X } from 'lucide-react'
 import { fetchShipmentDetail } from '../lib/api'
 import { formatUtcTime } from '../lib/format'
 import { STATUS_META } from '../lib/statusMeta'
-import type { ShipmentDetailResponse, ShipmentSummary } from '../lib/types'
+import type { InventoryItemOut, ShipmentDetailResponse, ShipmentSummary } from '../lib/types'
 
 interface ShipmentDrawerProps {
   shipmentId: string | null
   liveShipment: ShipmentSummary | undefined
+  linkedInventoryItem?: InventoryItemOut
   auditTick: number
+  onInspectHubInventory?: (hubId: string, itemId: string) => void
   onClose: () => void
 }
 
@@ -23,7 +25,9 @@ function eventBadgeClass(type: string): string {
 export function ShipmentDrawer({
   shipmentId,
   liveShipment,
+  linkedInventoryItem,
   auditTick,
+  onInspectHubInventory,
   onClose,
 }: ShipmentDrawerProps) {
   const [detail, setDetail] = useState<ShipmentDetailResponse | null>(null)
@@ -136,6 +140,38 @@ export function ShipmentDrawer({
               <MapPin className="h-3.5 w-3.5" />
               {shipment.last_lat.toFixed(4)}, {shipment.last_lng.toFixed(4)}
             </div>
+          </div>
+        )}
+
+        {linkedInventoryItem && (
+          <div className="rounded border border-[#B99E6B] bg-[#EFE5D1] p-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[10px] font-extrabold uppercase text-[#5C5248]">
+                Destination Hub Stock Impact
+              </span>
+              <span className="font-mono text-[10px] font-bold uppercase text-[#1E1B18]">
+                {linkedInventoryItem.forecast.risk_tier} ·{' '}
+                {Math.round(linkedInventoryItem.forecast.stockout_probability * 100)}% risk
+              </span>
+            </div>
+            <div className="mt-1 font-bold text-[#1E1B18]">
+              {linkedInventoryItem.hub_name} · {linkedInventoryItem.sku_name}
+            </div>
+            <div className="mt-1 flex items-center justify-between font-mono text-[11px] text-[#5C5248]">
+              <span>
+                Avail: {linkedInventoryItem.available.toFixed(0)} {linkedInventoryItem.unit}
+              </span>
+              <span>Runway: {linkedInventoryItem.forecast.runway_hours.toFixed(1)}h</span>
+            </div>
+            {onInspectHubInventory && (
+              <button
+                type="button"
+                onClick={() => onInspectHubInventory(linkedInventoryItem.hub_id, linkedInventoryItem.id)}
+                className="mt-2 flex cursor-pointer items-center gap-1 font-mono text-[11px] font-bold text-[#1E1B18] underline hover:text-[#6E532C]"
+              >
+                Inspect 48h Forecast &amp; Restock Queue <ArrowRight className="h-3 w-3" />
+              </button>
+            )}
           </div>
         )}
 

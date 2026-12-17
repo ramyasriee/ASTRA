@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { fetchDashboard, getWsUrl } from '../lib/api'
-import type { ConnectionState, DashboardKPIs, ShipmentSummary } from '../lib/types'
+import { fetchDashboard, fetchInventoryDashboard, getWsUrl } from '../lib/api'
+import type {
+  ConnectionState,
+  DashboardKPIs,
+  InventoryDashboardResponse,
+  ShipmentSummary,
+} from '../lib/types'
 
 interface WsMessage {
-  type: 'state_sync' | 'shipment_updated' | 'event_recorded'
+  type: 'state_sync' | 'shipment_updated' | 'event_recorded' | 'inventory_updated'
   simulated?: boolean
   dashboard?: {
     simulated: boolean
     kpis: DashboardKPIs
     shipments: ShipmentSummary[]
   }
+  inventory?: InventoryDashboardResponse
   shipment?: ShipmentSummary
   kpis?: DashboardKPIs
   shipment_id?: string
@@ -27,6 +33,7 @@ const EMPTY_KPIS: DashboardKPIs = {
 export function useLiveShipments() {
   const [shipments, setShipments] = useState<ShipmentSummary[]>([])
   const [kpis, setKpis] = useState<DashboardKPIs>(EMPTY_KPIS)
+  const [inventory, setInventory] = useState<InventoryDashboardResponse | null>(null)
   const [simulated, setSimulated] = useState(true)
   const [connectionState, setConnectionState] = useState<ConnectionState>('connecting')
   const [error, setError] = useState<string | null>(null)
@@ -40,11 +47,17 @@ export function useLiveShipments() {
 
   const refreshFullState = useCallback(async () => {
     try {
-      const data = await fetchDashboard()
+      const [data, invData] = await Promise.all([
+        fetchDashboard(),
+        fetchInventoryDashboard().catch(() => null),
+      ])
       if (unmountedRef.current) return
       setShipments(data.shipments)
       setKpis(data.kpis)
       setSimulated(data.simulated)
+      if (invData) {
+        setInventory(invData)
+      }
       setError(null)
       setLastUpdatedAt(new Date().toISOString())
     } catch (err) {
@@ -82,6 +95,12 @@ export function useLiveShipments() {
             setShipments(msg.dashboard.shipments)
             setKpis(msg.dashboard.kpis)
             setSimulated(msg.dashboard.simulated)
+            if (msg.inventory) {
+              setInventory(msg.inventory)
+            }
+            setLastUpdatedAt(new Date().toISOString())
+          } else if (msg.type === 'inventory_updated' && msg.inventory) {
+            setInventory(msg.inventory)
             setLastUpdatedAt(new Date().toISOString())
           } else if (msg.type === 'shipment_updated' && msg.shipment && msg.kpis) {
             const updated = msg.shipment
@@ -134,6 +153,8 @@ export function useLiveShipments() {
   return {
     shipments,
     kpis,
+    inventory,
+    setInventory,
     simulated,
     connectionState,
     error,

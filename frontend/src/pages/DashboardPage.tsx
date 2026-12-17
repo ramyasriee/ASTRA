@@ -1,19 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChaosPanel } from '../components/ChaosPanel'
-import { HeaderKPI } from '../components/HeaderKPI'
+import { type ControlRoomTab, HeaderKPI } from '../components/HeaderKPI'
+import { InventoryPredictorView } from '../components/InventoryPredictorView'
 import { LiveMap, type MapFocusRequest } from '../components/LiveMap'
 import { ShipmentDrawer } from '../components/ShipmentDrawer'
 import { type FilterMode, ShipmentList } from '../components/ShipmentList'
 import { useLiveShipments } from '../hooks/useLiveShipments'
 import {
+  approveRestock,
+  askOpsAgent,
   chaosDelay,
+  chaosDemandSurge,
   chaosDuplicate,
   chaosReset,
+  chaosResume,
   chaosSilence,
+  chaosSupplierOutage,
+  dismissRestock,
+  triggerRestockAgent,
+  updateAutopilot,
   updateSimulatorSpeed,
 } from '../lib/api'
 import { STATUS_META } from '../lib/statusMeta'
-import type { ShipmentSummary } from '../lib/types'
+import type { AskAgentResponse, ShipmentSummary } from '../lib/types'
 
 function findExactOrUniqueMatch(shipments: ShipmentSummary[], query: string): ShipmentSummary | null {
   const q = query.trim().toLowerCase()
@@ -40,6 +49,8 @@ export function DashboardPage() {
   const {
     shipments,
     kpis,
+    inventory,
+    setInventory,
     simulated,
     connectionState,
     error,
@@ -47,6 +58,9 @@ export function DashboardPage() {
     auditTickByShipment,
     refreshFullState,
   } = useLiveShipments()
+  const [activeTab, setActiveTab] = useState<ControlRoomTab>('dispatch')
+  const [selectedInventoryId, setSelectedInventoryId] = useState<string | null>(null)
+  const [hubFilter, setHubFilter] = useState<string>('all')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [focusedId, setFocusedId] = useState<string | null>(null)
   const [focusRequest, setFocusRequest] = useState<MapFocusRequest | null>(null)
@@ -172,6 +186,13 @@ export function DashboardPage() {
   const handleSilence = (id: string) =>
     void runAction(`Silenced ${id} (will turn SILENT after threshold)`, () => chaosSilence(id))
 
+  const handleResume = (id: string) =>
+    void runAction(`Resumed ${id}`, async () => {
+      const res = await chaosResume(id)
+      await refreshFullState()
+      return res
+    })
+
   const handleDuplicate = (id: string) =>
     void runAction(`Duplicate sent for ${id}`, () => chaosDuplicate(id))
 
@@ -183,6 +204,8 @@ export function DashboardPage() {
       setFocusedId(null)
       setFilter('all')
       setSearchQuery('')
+      setHubFilter('all')
+      setSelectedInventoryId(null)
       setResetViewSeq((n) => n + 1)
       return res
     })
@@ -194,13 +217,98 @@ export function DashboardPage() {
     })
   }
 
+  const handleRunAgent = () =>
+    void runAction('Restock agent cycle', async () => {
+      const res = await triggerRestockAgent()
+      setInventory(res.inventory)
+      return { run_id: res.run_id, summary: res.summary }
+    })
+
+  const handleApproveRestock = (recId: string, quantity?: number, sourceId?: string) =>
+    void runAction(`Dispatched ${recId}`, async () => {
+      const res = await approveRestock(recId, { quantity, source_id: sourceId })
+      await refreshFullState()
+      return res
+    })
+
+  const handleDismissRestock = (recId: string) =>
+    void runAction(`Dismissed ${recId}`, async () => {
+      const res = await dismissRestock(recId)
+      await refreshFullState()
+      return res
+    })
+
+  const handleToggleAutopilot = (enabled: boolean, maxCost: number) =>
+    void runAction(`Autopilot ${enabled ? 'enabled' : 'disabled'}`, async () => {
+      const res = await updateAutopilot(enabled, maxCost)
+      setInventory(res.inventory)
+      if (res.auto_dispatched_count > 0) {
+        await refreshFullState()
+      }
+      return { autopilot_enabled: res.autopilot_enabled, auto_dispatched_count: res.auto_dispatched_count }
+    })
+
+  const handleDemandSurge = (hubId: string, skuId: string) =>
+    void runAction(`Demand surge toggled (${hubId}:${skuId})`, async () => {
+      const res = await chaosDemandSurge(hubId, skuId)
+      await refreshFullState()
+      return res
+    })
+
+  const handleSupplierOutage = (supplierId: string) =>
+    void runAction(`Supplier outage toggled (${supplierId})`, async () => {
+      const res = await chaosSupplierOutage(supplierId)
+      await refreshFullState()
+      return res
+    })
+
+  const handleAskAgent = async (question: string): Promise<AskAgentResponse | null> => {
+    try {
+      return await askOpsAgent(question)
+    } catch (err) {
+      setFeedback(`Error: ${err instanceof Error ? err.message : 'Ops Agent query failed'}`)
+      return null
+    }
+  }
+
+  const handleSelectHubFromMap = (hubId: string) => {
+    setHubFilter(hubId)
+    const hubTopItem = inventory?.items.find((i) => i.hub_id === hubId)
+    if (hubTopItem) {
+      setSelectedInventoryId(hubTopItem.id)
+    }
+    setActiveTab('inventory')
+  }
+
+  const handleInspectHubInventory = (hubId: string, itemId: string) => {
+    setHubFilter(hubId)
+    setSelectedInventoryId(itemId)
+    setSelectedId(null)
+    setActiveTab('inventory')
+  }
+
+  const handleOpenShipmentFromAgent = (shipmentId: string) => {
+    setActiveTab('dispatch')
+    handleSelectShipment(shipmentId)
+  }
+
   const liveSelectedShipment = shipments.find((s) => s.id === selectedId)
+  const linkedInventoryItem =
+    liveSelectedShipment?.hub_id && liveSelectedShipment?.sku_id
+      ? inventory?.items.find(
+          (i) => i.hub_id === liveSelectedShipment.hub_id && i.sku_id === liveSelectedShipment.sku_id
+        )
+      : undefined
   const mapSelectedId = focusedId ?? selectedId
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[#F6F1E7] text-[#1E1B18]">
       <HeaderKPI
         kpis={kpis}
+        inventoryKpis={inventory?.kpis ?? null}
+        autopilotEnabled={inventory?.autopilot.autopilot_enabled ?? false}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
         simulated={simulated}
         connectionState={connectionState}
         lastUpdatedAt={lastUpdatedAt}
@@ -212,52 +320,78 @@ export function DashboardPage() {
         </div>
       )}
 
-      <main className="grid min-h-0 flex-1 grid-cols-1 gap-4 p-4 lg:grid-cols-12">
-        <div className="flex min-h-0 flex-col gap-3 lg:col-span-8">
-          <ChaosPanel
-            shipments={shipments}
-            targetId={chaosTargetId}
-            onTargetChange={handleChaosTargetChange}
-            speed={speed}
-            onSpeedChange={handleSpeedChange}
-            onDelay={handleDelay}
-            onSilence={handleSilence}
-            onDuplicate={handleDuplicate}
-            onReset={handleReset}
-            feedback={feedback}
-            busy={busy}
-          />
-          <div className="min-h-0 flex-1">
-            <LiveMap
-              shipments={filteredShipments}
-              selectedId={mapSelectedId}
-              focusRequest={focusRequest}
-              resetViewSeq={resetViewSeq}
+      {activeTab === 'dispatch' ? (
+        <main className="grid min-h-0 flex-1 grid-cols-1 gap-4 p-4 lg:grid-cols-12">
+          <div className="flex min-h-0 flex-col gap-3 lg:col-span-8">
+            <ChaosPanel
+              shipments={shipments}
+              targetId={chaosTargetId}
+              onTargetChange={handleChaosTargetChange}
+              speed={speed}
+              onSpeedChange={handleSpeedChange}
+              onDelay={handleDelay}
+              onSilence={handleSilence}
+              onResume={handleResume}
+              onDuplicate={handleDuplicate}
+              onDemandSurge={inventory ? handleDemandSurge : undefined}
+              onSupplierOutage={inventory ? handleSupplierOutage : undefined}
+              onReset={handleReset}
+              feedback={feedback}
+              busy={busy}
+            />
+            <div className="min-h-0 flex-1">
+              <LiveMap
+                shipments={filteredShipments}
+                hubs={inventory?.hubs ?? []}
+                selectedId={mapSelectedId}
+                focusRequest={focusRequest}
+                resetViewSeq={resetViewSeq}
+                onSelect={handleSelectShipment}
+                onSelectHub={handleSelectHubFromMap}
+                onResetView={handleResetView}
+              />
+            </div>
+          </div>
+
+          <div className="min-h-0 lg:col-span-4">
+            <ShipmentList
+              allShipments={shipments}
+              filteredShipments={filteredShipments}
+              focusedId={mapSelectedId}
+              filter={filter}
+              searchQuery={searchQuery}
+              onFilterChange={handleFilterChange}
+              onSearchChange={handleSearchChange}
+              onSearchSubmit={handleSearchSubmit}
               onSelect={handleSelectShipment}
-              onResetView={handleResetView}
             />
           </div>
-        </div>
-
-        <div className="min-h-0 lg:col-span-4">
-          <ShipmentList
-            allShipments={shipments}
-            filteredShipments={filteredShipments}
-            focusedId={mapSelectedId}
-            filter={filter}
-            searchQuery={searchQuery}
-            onFilterChange={handleFilterChange}
-            onSearchChange={handleSearchChange}
-            onSearchSubmit={handleSearchSubmit}
-            onSelect={handleSelectShipment}
-          />
-        </div>
-      </main>
+        </main>
+      ) : (
+        <InventoryPredictorView
+          inventory={inventory}
+          selectedItemId={selectedInventoryId}
+          onSelectItem={setSelectedInventoryId}
+          hubFilter={hubFilter}
+          onHubFilterChange={setHubFilter}
+          busy={busy}
+          onRunAgent={handleRunAgent}
+          onApproveRestock={handleApproveRestock}
+          onDismissRestock={handleDismissRestock}
+          onToggleAutopilot={handleToggleAutopilot}
+          onDemandSurge={handleDemandSurge}
+          onSupplierOutage={handleSupplierOutage}
+          onAskAgent={handleAskAgent}
+          onOpenShipment={handleOpenShipmentFromAgent}
+        />
+      )}
 
       <ShipmentDrawer
         shipmentId={selectedId}
         liveShipment={liveSelectedShipment}
+        linkedInventoryItem={linkedInventoryItem}
         auditTick={selectedId ? (auditTickByShipment[selectedId] ?? 0) : 0}
+        onInspectHubInventory={handleInspectHubInventory}
         onClose={() => setSelectedId(null)}
       />
     </div>

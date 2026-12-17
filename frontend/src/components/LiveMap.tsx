@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import { LocateFixed } from 'lucide-react'
 import maplibregl from 'maplibre-gl'
 import { STATUS_META } from '../lib/statusMeta'
-import type { ShipmentSummary } from '../lib/types'
+import type { HubOut, RiskTier, ShipmentSummary } from '../lib/types'
 
 export interface MapFocusRequest {
   id: string
@@ -11,11 +11,19 @@ export interface MapFocusRequest {
 
 interface LiveMapProps {
   shipments: ShipmentSummary[]
+  hubs?: HubOut[]
   selectedId: string | null
   focusRequest: MapFocusRequest | null
   resetViewSeq: number
   onSelect: (id: string) => void
+  onSelectHub?: (hubId: string) => void
   onResetView: () => void
+}
+
+function hubTierColor(tier: RiskTier): string {
+  if (tier === 'stocked_out' || tier === 'critical') return '#EF4444'
+  if (tier === 'watch') return '#F59E0B'
+  return '#10B981'
 }
 
 const DEFAULT_CENTER: [number, number] = [77.45, 12.97]
@@ -50,23 +58,28 @@ const DARK_RASTER_STYLE: maplibregl.StyleSpecification = {
 
 export function LiveMap({
   shipments,
+  hubs = [],
   selectedId,
   focusRequest,
   resetViewSeq,
   onSelect,
+  onSelectHub,
   onResetView,
 }: LiveMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const mapLoadedRef = useRef(false)
   const markersRef = useRef<Map<string, maplibregl.Marker>>(new Map())
+  const hubMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map())
   const shipmentsRef = useRef<ShipmentSummary[]>(shipments)
   const selectedIdRef = useRef<string | null>(selectedId)
   const onSelectRef = useRef(onSelect)
+  const onSelectHubRef = useRef(onSelectHub)
 
   shipmentsRef.current = shipments
   selectedIdRef.current = selectedId
   onSelectRef.current = onSelect
+  onSelectHubRef.current = onSelectHub
 
   const syncRouteLines = useCallback((map: maplibregl.Map) => {
     if (!mapLoadedRef.current) return
@@ -141,6 +154,8 @@ export function LiveMap({
       mapLoadedRef.current = false
       markersRef.current.forEach((m) => m.remove())
       markersRef.current.clear()
+      hubMarkersRef.current.forEach((m) => m.remove())
+      hubMarkersRef.current.clear()
       map.remove()
       mapRef.current = null
     }
@@ -228,6 +243,52 @@ export function LiveMap({
       }
     }
   }, [shipments, selectedId, syncRouteLines])
+
+  // Sync regional Hub health markers
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+
+    const hubIds = new Set(hubs.map((h) => h.id))
+    for (const [id, marker] of hubMarkersRef.current.entries()) {
+      if (!hubIds.has(id)) {
+        marker.remove()
+        hubMarkersRef.current.delete(id)
+      }
+    }
+
+    for (const hub of hubs) {
+      const borderColor = hubTierColor(hub.worst_risk_tier)
+      let marker = hubMarkersRef.current.get(hub.id)
+      if (!marker) {
+        const el = document.createElement('button')
+        el.type = 'button'
+        el.setAttribute('aria-label', `Hub ${hub.id}`)
+        el.className = 'group relative flex items-center justify-center cursor-pointer focus:outline-none'
+        el.innerHTML = `
+          <span class="hub-box flex items-center justify-center rounded border-2 px-1 py-0.5 font-mono text-[9px] font-black text-[#1E1B18] shadow-md"
+                style="background:#F6F1E7;border-color:${borderColor};">
+            HUB
+          </span>
+        `
+        el.addEventListener('click', (e) => {
+          e.stopPropagation()
+          onSelectHubRef.current?.(hub.id)
+        })
+        marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+          .setLngLat([hub.lng, hub.lat])
+          .addTo(map)
+        hubMarkersRef.current.set(hub.id, marker)
+      } else {
+        marker.setLngLat([hub.lng, hub.lat])
+      }
+      const box = marker.getElement().querySelector('.hub-box') as HTMLElement | null
+      if (box) {
+        box.style.borderColor = borderColor
+        box.textContent = hub.at_risk_skus > 0 ? `HUB!${hub.at_risk_skus}` : 'HUB'
+      }
+    }
+  }, [hubs])
 
   return (
     <div className="relative h-full w-full overflow-hidden rounded-lg border-2 border-[#3A3128] bg-[#14171A] shadow-md">

@@ -138,6 +138,16 @@ export function ShipmentList({
                       {shipment.id}
                     </span>
                     <span className="text-[11px] text-[#6E532C]">· {shipment.order_id}</span>
+                    {shipment.shipment_kind === 'supplier_restock' && (
+                      <span className="rounded border border-sky-700 bg-sky-100 px-1 py-0.2 font-mono text-[9px] font-bold uppercase text-sky-900">
+                        Restock
+                      </span>
+                    )}
+                    {shipment.shipment_kind === 'hub_transfer' && (
+                      <span className="rounded border border-violet-700 bg-violet-100 px-1 py-0.2 font-mono text-[9px] font-bold uppercase text-violet-900">
+                        Transfer
+                      </span>
+                    )}
                   </div>
                   <div className="mt-0.5 text-sm font-bold text-[#1E1B18]">
                     {shipment.customer}

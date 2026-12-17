@@ -1,4 +1,9 @@
-import type { DashboardResponse, ShipmentDetailResponse } from './types'
+import type {
+  AskAgentResponse,
+  DashboardResponse,
+  InventoryDashboardResponse,
+  ShipmentDetailResponse,
+} from './types'
 
 export function resolveApiBaseUrl(explicitApiUrl?: string): string {
   const trimmed = explicitApiUrl?.trim()
@@ -69,5 +74,76 @@ export function updateSimulatorSpeed(speed: number): Promise<{ speed: number }> 
   return requestJson('/api/simulator/speed', {
     method: 'POST',
     body: JSON.stringify({ speed }),
+  })
+}
+
+export function fetchInventoryDashboard(): Promise<InventoryDashboardResponse> {
+  return requestJson<InventoryDashboardResponse>('/api/inventory')
+}
+
+export function triggerRestockAgent(): Promise<{
+  action: string
+  run_id: string
+  summary: string
+  inventory: InventoryDashboardResponse
+}> {
+  return requestJson('/api/restocks/run', { method: 'POST' })
+}
+
+export function approveRestock(
+  recId: string,
+  body?: { quantity?: number; source_id?: string }
+): Promise<Record<string, unknown>> {
+  return requestJson(`/api/restocks/${encodeURIComponent(recId)}/approve`, {
+    method: 'POST',
+    body: body ? JSON.stringify(body) : undefined,
+  })
+}
+
+export function dismissRestock(recId: string): Promise<Record<string, unknown>> {
+  return requestJson(`/api/restocks/${encodeURIComponent(recId)}/dismiss`, { method: 'POST' })
+}
+
+export function updateAutopilot(
+  autopilot_enabled: boolean,
+  autopilot_max_cost?: number
+): Promise<{
+  action: string
+  autopilot_enabled: boolean
+  autopilot_max_cost: number
+  auto_dispatched_count: number
+  inventory: InventoryDashboardResponse
+}> {
+  return requestJson('/api/agent/autopilot', {
+    method: 'POST',
+    body: JSON.stringify({ autopilot_enabled, autopilot_max_cost }),
+  })
+}
+
+export function askOpsAgent(question: string): Promise<AskAgentResponse> {
+  return requestJson<AskAgentResponse>('/api/agent/ask', {
+    method: 'POST',
+    body: JSON.stringify({ question }),
+  })
+}
+
+export function chaosResume(id: string): Promise<Record<string, unknown>> {
+  return requestJson(`/api/chaos/resume/${encodeURIComponent(id)}`, { method: 'POST' })
+}
+
+export function chaosDemandSurge(
+  hub_id: string,
+  sku_id: string,
+  multiplier?: number
+): Promise<Record<string, unknown>> {
+  return requestJson('/api/chaos/demand-surge', {
+    method: 'POST',
+    body: JSON.stringify({ hub_id, sku_id, multiplier }),
+  })
+}
+
+export function chaosSupplierOutage(supplier_id: string): Promise<Record<string, unknown>> {
+  return requestJson(`/api/chaos/supplier-outage/${encodeURIComponent(supplier_id)}`, {
+    method: 'POST',
   })
 }
