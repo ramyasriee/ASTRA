@@ -1,6 +1,7 @@
 import { ArrowRight, Clock, Package, Search, X } from 'lucide-react'
 import { formatUtcShort } from '../lib/format'
 import { STATUS_META } from '../lib/statusMeta'
+import { ShipmentSourceBadge } from './ShipmentSourceBadge'
 import type { ShipmentSummary } from '../lib/types'
 
 export type FilterMode = 'all' | 'alerts' | 'on_time' | 'delivered'
@@ -148,6 +149,7 @@ export function ShipmentList({
                         Transfer
                       </span>
                     )}
+                    <ShipmentSourceBadge source={shipment.telemetry_source} />
                   </div>
                   <div className="mt-0.5 text-sm font-bold text-[#1E1B18]">
                     {shipment.customer}

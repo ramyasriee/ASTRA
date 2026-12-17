@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
-from app.models.tables import Event, InventoryItem, Order, Shipment, ensure_utc, utc_now
+from app.models.tables import Event, InventoryItem, LiveTracking, Order, Shipment, ensure_utc, utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +90,11 @@ class SimulatorRunner:
 
     def silence_shipment(self, shipment_id: str) -> None:
         self._silenced.add(shipment_id)
+
+    def release_shipment(self, shipment_id: str) -> None:
+        """Resume synthetic telemetry only after an operator releases a live phone."""
+        self._silenced.discard(shipment_id)
+        self._progress.pop(shipment_id, None)
 
     def register_replenishment(self, shipment_id: str) -> None:
         self._replenishment_ids.add(shipment_id)
@@ -213,6 +218,7 @@ class SimulatorRunner:
                 .options(selectinload(Shipment.order).selectinload(Order.promise))
             )
             shipments = (await session.execute(stmt)).scalars().all()
+            live_ids = set((await session.execute(select(LiveTracking.shipment_id))).scalars().all())
 
         now = utc_now()
         # ~6.25 minutes per full route at speed=1.0 (tick=1.5s, step_delta=0.004)
@@ -223,7 +229,7 @@ class SimulatorRunner:
 
         pending_events: list[dict[str, Any]] = []
         for idx, shipment in enumerate(shipments):
-            if shipment.id in self._silenced or shipment.status == "silent":
+            if shipment.id in live_ids or shipment.id in self._silenced or shipment.status == "silent":
                 continue
 
             is_replenishment = shipment.id in self._replenishment_ids or shipment.id.startswith("SHP-2")

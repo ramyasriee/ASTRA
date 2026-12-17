@@ -2,7 +2,11 @@ import type {
   AskAgentResponse,
   DashboardResponse,
   InventoryDashboardResponse,
+  LiveTrackingResponse,
+  PhonePosition,
+  ShipmentCreateRequest,
   ShipmentDetailResponse,
+  ShipmentSummary,
 } from './types'
 
 export function resolveApiBaseUrl(explicitApiUrl?: string): string {
@@ -41,13 +45,44 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   })
   if (!res.ok) {
     const text = await res.text()
-    throw new Error(text || `HTTP ${res.status}`)
+    let message = text || `HTTP ${res.status}`
+    try {
+      const detail = JSON.parse(text).detail
+      if (typeof detail === 'string') message = detail
+    } catch { /* Non-JSON proxy/server error: retain the original response text. */ }
+    throw new Error(message)
   }
   return res.json() as Promise<T>
 }
 
 export function fetchDashboard(): Promise<DashboardResponse> {
   return requestJson<DashboardResponse>('/api/shipments')
+}
+
+export function createShipment(body: ShipmentCreateRequest): Promise<ShipmentSummary> {
+  return requestJson<ShipmentSummary>('/api/shipments', { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function connectPhone(shipmentId: string, position: PhonePosition): Promise<LiveTrackingResponse> {
+  return requestJson(`/api/live/${encodeURIComponent(shipmentId)}/connect`, {
+    method: 'POST', body: JSON.stringify(position),
+  })
+}
+
+export function sendPhonePing(shipmentId: string, position: PhonePosition): Promise<LiveTrackingResponse> {
+  return requestJson(`/api/live/${encodeURIComponent(shipmentId)}/ping`, {
+    method: 'POST', body: JSON.stringify(position),
+  })
+}
+
+export function deliverPhoneShipment(shipmentId: string, position: PhonePosition): Promise<LiveTrackingResponse> {
+  return requestJson(`/api/live/${encodeURIComponent(shipmentId)}/deliver`, {
+    method: 'POST', body: JSON.stringify(position),
+  })
+}
+
+export function releasePhone(shipmentId: string): Promise<ShipmentSummary> {
+  return requestJson(`/api/live/${encodeURIComponent(shipmentId)}/release`, { method: 'POST' })
 }
 
 export function fetchShipmentDetail(id: string): Promise<ShipmentDetailResponse> {

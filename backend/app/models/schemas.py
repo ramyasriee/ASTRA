@@ -51,6 +51,38 @@ class ShipmentSummary(BaseModel):
     shipment_kind: str = "customer_delivery"
     hub_id: str | None = None
     sku_id: str | None = None
+    telemetry_source: str = "simulated"
+    device_label: str | None = None
+    gps_accuracy_m: float | None = None
+    destination_lat: float | None = None
+    destination_lng: float | None = None
+
+
+class ShipmentCreateRequest(BaseModel):
+    customer: str = Field(..., min_length=2, max_length=120)
+    hub_id: str
+    sku_id: str
+    quantity: int = Field(..., ge=1, le=50000)
+    destination_lat: float = Field(..., ge=-90.0, le=90.0)
+    destination_lng: float = Field(..., ge=-180.0, le=180.0)
+    destination: str = Field(default="Customer delivery point", min_length=2, max_length=120)
+    supplier_id: str | None = None
+    promised_in_minutes: int = Field(default=90, ge=10, le=10080)
+    product: str | None = Field(default=None, max_length=120)
+
+
+class PhoneTelemetryRequest(BaseModel):
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lng: float = Field(..., ge=-180.0, le=180.0)
+    accuracy: float | None = Field(default=None, ge=0.0, le=100000.0)
+    client_time: datetime | None = None
+    device_label: str = Field(default="Live phone", min_length=1, max_length=80)
+
+
+class LiveTrackingResponse(BaseModel):
+    shipment: ShipmentSummary
+    ingest_status: str | None = None
+    remaining_km: float | None = None
 
 
 class DashboardKPIs(BaseModel):

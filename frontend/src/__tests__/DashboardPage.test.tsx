@@ -148,7 +148,7 @@ describe('DashboardPage Control Room', () => {
     // Initial HTTP load renders header KPI and shipment cards
     expect(await screen.findByText('100.0%')).toBeInTheDocument()
     expect(screen.getByText('Koramangala Tech Press')).toBeInTheDocument()
-    expect(screen.getByText('Simulated Feed')).toBeInTheDocument()
+    expect(screen.getByText('Live + Demo Feed')).toBeInTheDocument()
 
     // Connect WebSocket and receive live shipment_updated frame
     const ws = MockWebSocket.instances[0]
