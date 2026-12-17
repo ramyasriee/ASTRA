@@ -9,6 +9,8 @@ interface LiveMapProps {
   onSelect: (id: string) => void
 }
 
+const CARTO_API_KEY = (import.meta.env.VITE_CARTO_API_KEY as string | undefined)?.trim()
+
 const DARK_RASTER_STYLE: maplibregl.StyleSpecification = {
   version: 8,
   sources: {
@@ -73,11 +75,23 @@ export function LiveMap({ shipments, selectedId, onSelect }: LiveMapProps) {
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return
 
+    const initialStyle: string | maplibregl.StyleSpecification = CARTO_API_KEY
+      ? `https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json?key=${encodeURIComponent(CARTO_API_KEY)}`
+      : DARK_RASTER_STYLE
+
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: DARK_RASTER_STYLE,
+      style: initialStyle,
       center: [-75.8, 41.4],
       zoom: 6.2,
+    })
+
+    let fellBackToRaster = false
+    map.on('error', () => {
+      if (CARTO_API_KEY && !fellBackToRaster && !mapLoadedRef.current) {
+        fellBackToRaster = true
+        map.setStyle(DARK_RASTER_STYLE)
+      }
     })
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
