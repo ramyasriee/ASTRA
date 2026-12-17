@@ -129,9 +129,10 @@ async def live_connect(
     session: AsyncSession = Depends(get_db_session),
 ) -> LiveTrackingResponse:
     try:
-        return await connect_phone(
-            session, shipment_id, body, request.app.state.settings, request.app.state.ws_manager
-        )
+        async with request.app.state.simulator.lock:
+            return await connect_phone(
+                session, shipment_id, body, request.app.state.settings, request.app.state.ws_manager
+            )
     except LiveTrackingError as exc:
         status = 409 if "delivered" in str(exc) else 404
         raise HTTPException(status_code=status, detail=str(exc)) from exc
@@ -145,14 +146,15 @@ async def live_ping(
     session: AsyncSession = Depends(get_db_session),
 ) -> LiveTrackingResponse:
     try:
-        return await send_phone_ping(
-            session,
-            shipment_id,
-            body,
-            request.app.state.settings,
-            request.app.state.ws_manager,
-            request.app.state.simulator,
-        )
+        async with request.app.state.simulator.lock:
+            return await send_phone_ping(
+                session,
+                shipment_id,
+                body,
+                request.app.state.settings,
+                request.app.state.ws_manager,
+                request.app.state.simulator,
+            )
     except LiveTrackingError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -165,14 +167,15 @@ async def live_deliver(
     session: AsyncSession = Depends(get_db_session),
 ) -> LiveTrackingResponse:
     try:
-        return await deliver_phone_shipment(
-            session,
-            shipment_id,
-            body,
-            request.app.state.settings,
-            request.app.state.ws_manager,
-            request.app.state.simulator,
-        )
+        async with request.app.state.simulator.lock:
+            return await deliver_phone_shipment(
+                session,
+                shipment_id,
+                body,
+                request.app.state.settings,
+                request.app.state.ws_manager,
+                request.app.state.simulator,
+            )
     except LiveTrackingError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -184,13 +187,14 @@ async def live_release(
     session: AsyncSession = Depends(get_db_session),
 ) -> ShipmentSummary:
     try:
-        return await release_phone(
-            session,
-            shipment_id,
-            request.app.state.settings,
-            request.app.state.ws_manager,
-            request.app.state.simulator,
-        )
+        async with request.app.state.simulator.lock:
+            return await release_phone(
+                session,
+                shipment_id,
+                request.app.state.settings,
+                request.app.state.ws_manager,
+                request.app.state.simulator,
+            )
     except LiveTrackingError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
