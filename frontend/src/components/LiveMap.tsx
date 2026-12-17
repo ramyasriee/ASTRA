@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react'
-import { LocateFixed } from 'lucide-react'
+import { Building2, LocateFixed } from 'lucide-react'
+import { createRoot, type Root } from 'react-dom/client'
 import maplibregl from 'maplibre-gl'
 import { STATUS_META } from '../lib/statusMeta'
 import type { HubOut, RiskTier, ShipmentSummary } from '../lib/types'
@@ -21,9 +22,9 @@ interface LiveMapProps {
 }
 
 function hubTierColor(tier: RiskTier): string {
-  if (tier === 'stocked_out' || tier === 'critical') return '#EF4444'
-  if (tier === 'watch') return '#F59E0B'
-  return '#10B981'
+  if (tier === 'stocked_out' || tier === 'critical') return '#D65C64'
+  if (tier === 'watch') return '#D99A35'
+  return '#36956E'
 }
 
 const DEFAULT_CENTER: [number, number] = [77.45, 12.97]
@@ -31,15 +32,15 @@ const DEFAULT_ZOOM = 8.6
 
 const CARTO_API_KEY = (import.meta.env.VITE_CARTO_API_KEY as string | undefined)?.trim()
 
-const DARK_RASTER_STYLE: maplibregl.StyleSpecification = {
+const LIGHT_RASTER_STYLE: maplibregl.StyleSpecification = {
   version: 8,
   sources: {
-    'carto-dark': {
+    'carto-light': {
       type: 'raster',
       tiles: [
-        'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-        'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-        'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+        'https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
+        'https://b.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
+        'https://c.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
       ],
       tileSize: 256,
       attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
@@ -47,16 +48,16 @@ const DARK_RASTER_STYLE: maplibregl.StyleSpecification = {
   },
   layers: [
     {
-      id: 'carto-dark-layer',
+      id: 'carto-light-layer',
       type: 'raster',
-      source: 'carto-dark',
+      source: 'carto-light',
       minzoom: 0,
       maxzoom: 19,
     },
   ],
 }
 
-export function LiveMap({
+export default function LiveMap({
   shipments,
   hubs = [],
   selectedId,
@@ -71,6 +72,7 @@ export function LiveMap({
   const mapLoadedRef = useRef(false)
   const markersRef = useRef<Map<string, maplibregl.Marker>>(new Map())
   const hubMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map())
+  const hubRootsRef = useRef<Map<string, Root>>(new Map())
   const shipmentsRef = useRef<ShipmentSummary[]>(shipments)
   const selectedIdRef = useRef<string | null>(selectedId)
   const onSelectRef = useRef(onSelect)
@@ -108,9 +110,10 @@ export function LiveMap({
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return
 
+    const lightStyle = 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json'
     const initialStyle: string | maplibregl.StyleSpecification = CARTO_API_KEY
-      ? `https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json?key=${encodeURIComponent(CARTO_API_KEY)}`
-      : DARK_RASTER_STYLE
+      ? `${lightStyle}?key=${encodeURIComponent(CARTO_API_KEY)}`
+      : lightStyle
 
     const map = new maplibregl.Map({
       container: containerRef.current,
@@ -121,9 +124,9 @@ export function LiveMap({
 
     let fellBackToRaster = false
     map.on('error', () => {
-      if (CARTO_API_KEY && !fellBackToRaster && !mapLoadedRef.current) {
+      if (!fellBackToRaster && !mapLoadedRef.current) {
         fellBackToRaster = true
-        map.setStyle(DARK_RASTER_STYLE)
+        map.setStyle(LIGHT_RASTER_STYLE)
       }
     })
 
@@ -137,8 +140,8 @@ export function LiveMap({
       })
       const routePaint: maplibregl.LineLayerSpecification['paint'] = {
         'line-color': ['get', 'color'],
-        'line-width': ['case', ['boolean', ['get', 'selected'], false], 5, 2.5],
-        'line-opacity': ['case', ['boolean', ['get', 'selected'], false], 1, 0.75],
+        'line-width': ['case', ['boolean', ['get', 'selected'], false], 4.5, 2.25],
+        'line-opacity': ['case', ['boolean', ['get', 'selected'], false], 1, 0.68],
       }
       // line-dasharray does not support data-driven expressions in MapLibre.
       map.addLayer({
@@ -148,9 +151,9 @@ export function LiveMap({
         filter: ['==', ['get', 'roadRoute'], true],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': '#F6F1E7',
-          'line-width': ['case', ['boolean', ['get', 'selected'], false], 9, 5],
-          'line-opacity': 0.5,
+          'line-color': '#FFFFFF',
+          'line-width': ['case', ['boolean', ['get', 'selected'], false], 8, 5],
+          'line-opacity': 0.9,
         },
       })
       map.addLayer({
@@ -179,6 +182,9 @@ export function LiveMap({
       markersRef.current.clear()
       hubMarkersRef.current.forEach((m) => m.remove())
       hubMarkersRef.current.clear()
+      const hubRoots = [...hubRootsRef.current.values()]
+      hubRootsRef.current.clear()
+      queueMicrotask(() => hubRoots.forEach((root) => root.unmount()))
       map.remove()
       mapRef.current = null
     }
@@ -227,6 +233,8 @@ export function LiveMap({
     for (const [id, marker] of markersRef.current.entries()) {
       if (!activeIds.has(id)) {
         marker.remove()
+        const label = marker.getElement().querySelector('.map-truck-label') as HTMLElement | null
+        label?.remove()
         markersRef.current.delete(id)
       }
     }
@@ -240,22 +248,16 @@ export function LiveMap({
       if (!marker) {
         const el = document.createElement('button')
         el.type = 'button'
-        el.setAttribute('aria-label', `Shipment ${shipment.id}`)
-        el.className = 'group relative flex items-center justify-center cursor-pointer focus:outline-none'
-        el.innerHTML = `
-          <span class="marker-dot flex items-center justify-center rounded-full border-2 border-white shadow-lg transition-transform"
-                style="width:16px;height:16px;background:${color};">
-          </span>
-          <span class="marker-label pointer-events-none absolute left-5 whitespace-nowrap rounded bg-[#1E1B18]/90 px-1.5 py-0.5 text-[10px] font-bold text-[#F6F1E7] shadow">
-            ${shipment.id}
-          </span>
-          ${isLivePhone ? '<span class="live-phone-badge pointer-events-none absolute -top-5 whitespace-nowrap rounded border border-cyan-300 bg-cyan-950 px-1 py-0.5 text-[8px] font-black text-cyan-100">LIVE GPS</span>' : ''}
-        `
-        el.addEventListener('click', (e) => {
-          e.stopPropagation()
+        el.className = 'map-truck-marker relative flex cursor-pointer items-center justify-center'
+        const dot = document.createElement('span')
+        dot.className = 'marker-dot map-truck-dot'
+        const label = document.createElement('span')
+        label.className = 'map-truck-label pointer-events-none'
+        el.append(dot, label)
+        el.addEventListener('click', (event) => {
+          event.stopPropagation()
           onSelectRef.current(shipment.id)
         })
-
         marker = new maplibregl.Marker({ element: el, anchor: 'center' })
           .setLngLat([shipment.last_lng, shipment.last_lat])
           .addTo(map)
@@ -263,25 +265,17 @@ export function LiveMap({
       } else {
         marker.setLngLat([shipment.last_lng, shipment.last_lat])
       }
-
       const el = marker.getElement()
-      let liveBadge = el.querySelector('.live-phone-badge') as HTMLElement | null
-      if (isLivePhone && !liveBadge) {
-        liveBadge = document.createElement('span')
-        liveBadge.className = 'live-phone-badge pointer-events-none absolute -top-5 whitespace-nowrap rounded border border-cyan-300 bg-cyan-950 px-1 py-0.5 text-[8px] font-black text-cyan-100'
-        liveBadge.textContent = 'LIVE GPS'
-        el.appendChild(liveBadge)
-      } else if (!isLivePhone && liveBadge) {
-        liveBadge.remove()
-      }
+      el.setAttribute('aria-label', `Delivery for ${shipment.customer}`)
+      el.title = `${shipment.customer} · ${STATUS_META[shipment.status].label}${isLivePhone ? ' · Phone location' : ' · Demo movement'}`
+      el.classList.toggle('is-selected', isSelected)
       const dot = el.querySelector('.marker-dot') as HTMLElement | null
       if (dot) {
         dot.style.background = color
-        dot.style.transform = isSelected ? 'scale(1.45)' : 'scale(1)'
-        dot.style.boxShadow = isSelected
-          ? '0 0 0 5px rgba(246,241,231,0.55)'
-          : '0 2px 6px rgba(0,0,0,0.6)'
+        dot.style.boxShadow = isLivePhone ? '0 0 0 3px rgba(55,121,223,0.22)' : ''
       }
+      const label = el.querySelector('.map-truck-label') as HTMLElement | null
+      if (label) label.textContent = shipment.customer
     }
   }, [shipments, selectedId, syncRouteLines])
 
@@ -295,6 +289,9 @@ export function LiveMap({
       if (!hubIds.has(id)) {
         marker.remove()
         hubMarkersRef.current.delete(id)
+        const hubRoot = hubRootsRef.current.get(id)
+        hubRootsRef.current.delete(id)
+        if (hubRoot) queueMicrotask(() => hubRoot.unmount())
       }
     }
 
@@ -304,56 +301,48 @@ export function LiveMap({
       if (!marker) {
         const el = document.createElement('button')
         el.type = 'button'
-        el.setAttribute('aria-label', `Hub ${hub.id}`)
-        el.className = 'group relative flex items-center justify-center cursor-pointer focus:outline-none'
-        el.innerHTML = `
-          <span class="hub-box flex items-center justify-center rounded border-2 px-1 py-0.5 font-mono text-[9px] font-black text-[#1E1B18] shadow-md"
-                style="background:#F6F1E7;border-color:${borderColor};">
-            HUB
-          </span>
-        `
-        el.addEventListener('click', (e) => {
-          e.stopPropagation()
+        el.className = 'relative flex cursor-pointer items-center justify-center'
+        const box = document.createElement('span')
+        box.className = 'hub-box'
+        el.appendChild(box)
+        el.addEventListener('click', (event) => {
+          event.stopPropagation()
           onSelectHubRef.current?.(hub.id)
         })
         marker = new maplibregl.Marker({ element: el, anchor: 'center' })
           .setLngLat([hub.lng, hub.lat])
           .addTo(map)
         hubMarkersRef.current.set(hub.id, marker)
+        hubRootsRef.current.set(hub.id, createRoot(box))
       } else {
         marker.setLngLat([hub.lng, hub.lat])
       }
-      const box = marker.getElement().querySelector('.hub-box') as HTMLElement | null
-      if (box) {
-        box.style.borderColor = borderColor
-        box.textContent = hub.at_risk_skus > 0 ? `HUB!${hub.at_risk_skus}` : 'HUB'
-      }
+      const el = marker.getElement()
+      el.setAttribute('aria-label', `Warehouse ${hub.name}`)
+      el.title = `${hub.name}${hub.at_risk_skus > 0 ? ` · ${hub.at_risk_skus} products need attention` : ''}`
+      const box = el.querySelector('.hub-box') as HTMLElement | null
+      if (box) box.style.color = borderColor
+      hubRootsRef.current.get(hub.id)?.render(<>
+        <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
+        {hub.at_risk_skus > 0 ? <span className="hub-alert-count">{hub.at_risk_skus}</span> : null}
+      </>)
     }
   }, [hubs])
 
   return (
-    <div className="relative h-full w-full overflow-hidden rounded-lg border-2 border-[#3A3128] bg-[#14171A] shadow-md">
-      <div ref={containerRef} className="h-full w-full" />
-      <button
-        type="button"
-        onClick={onResetView}
-        className="absolute left-3 top-3 z-10 flex cursor-pointer items-center gap-1 rounded border border-[#5C5248] bg-[#1E1B18]/90 px-2.5 py-1.5 text-[11px] font-bold text-[#F6F1E7] shadow hover:bg-[#2F2A25]"
-      >
-        <LocateFixed className="h-3.5 w-3.5" /> Reset View
+    <div className="map-shell">
+      <div ref={containerRef} className="h-full w-full" aria-label="Delivery map" />
+      <button type="button" onClick={onResetView} className="map-overlay left-3 top-3 cursor-pointer hover:bg-white">
+        <LocateFixed className="h-4 w-4" /> Whole fleet
       </button>
-      <div className="pointer-events-none absolute right-3 top-3 flex gap-3 rounded border border-[#5C5248] bg-[#1E1B18]/90 px-2.5 py-1.5 font-mono text-[10px] font-bold text-[#F6F1E7] shadow">
-        <span className="flex items-center gap-1.5"><span className="h-0.5 w-5 bg-[#F6F1E7]" /> OSRM road estimate</span>
-        <span className="flex items-center gap-1.5"><span className="w-5 border-t-2 border-dashed border-[#D4BC8B]" /> Straight-line fallback</span>
+      <div className="map-overlay route-key pointer-events-none bottom-3 left-3 flex-wrap">
+        {(Object.entries(STATUS_META) as [keyof typeof STATUS_META, (typeof STATUS_META)[keyof typeof STATUS_META]][]).map(([key, meta]) => (
+          <span key={key} className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ backgroundColor: meta.color }} />{meta.label}</span>
+        ))}
       </div>
-      <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-2 rounded bg-[#1E1B18]/85 px-2.5 py-1.5 text-[11px] font-medium text-[#F6F1E7] backdrop-blur-sm">
-        {(Object.entries(STATUS_META) as [keyof typeof STATUS_META, (typeof STATUS_META)[keyof typeof STATUS_META]][]).map(
-          ([key, meta]) => (
-            <span key={key} className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: meta.color }} />
-              {meta.label}
-            </span>
-          )
-        )}
+      <div className="map-overlay pointer-events-none bottom-3 right-3 hidden gap-3 sm:flex" title="Solid lines follow roads. Dashed lines are used when a road route is unavailable.">
+        <span className="flex items-center gap-1.5"><span className="h-0.5 w-4 bg-[#7f9cbd]" />Road estimate</span>
+        <span className="flex items-center gap-1.5"><span className="w-4 border-t border-dashed border-[#7f9cbd]" />Direct estimate</span>
       </div>
     </div>
   )

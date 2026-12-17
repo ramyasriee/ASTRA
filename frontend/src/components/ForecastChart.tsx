@@ -1,10 +1,7 @@
-import { AlertTriangle, PackageCheck, TrendingDown } from 'lucide-react'
-import { formatUtcTime } from '../lib/format'
+import { PackageCheck, TrendingDown } from 'lucide-react'
+import { readableRisk } from '../lib/displayText'
+import { formatDateTime, formatDuration } from '../lib/format'
 import type { InventoryItemOut } from '../lib/types'
-
-interface ForecastChartProps {
-  item: InventoryItemOut | null
-}
 
 const CHART_W = 560
 const CHART_H = 210
@@ -13,250 +10,57 @@ const PAD_R = 20
 const PAD_T = 18
 const PAD_B = 28
 
-export function ForecastChart({ item }: ForecastChartProps) {
-  if (!item) {
-    return (
-      <div className="manila-card flex h-64 items-center justify-center rounded-lg p-4 text-xs text-[#5C5248]">
-        Select a Hub × SKU row above to inspect its P50/P90 depletion forecast curve.
-      </div>
-    )
-  }
-
+export function ForecastChart({ item }: { item: InventoryItemOut | null }) {
+  if (!item) return <section className="surface-card flex min-h-64 items-center justify-center p-6 text-sm text-[var(--muted)]">Choose a product to see its stock forecast.</section>
   const curve = item.forecast.forecast_curve
   const plotW = CHART_W - PAD_L - PAD_R
   const plotH = CHART_H - PAD_T - PAD_B
   const maxHour = Math.max(1, curve[curve.length - 1]?.hour_offset ?? 48)
-  const maxY = Math.max(
-    50,
-    item.safety_stock * 1.3,
-    item.reorder_point * 1.25,
-    ...curve.map((p) => Math.max(p.p50_stock, p.p90_stock))
-  ) * 1.1
-
-  const toX = (h: number) => PAD_L + (h / maxHour) * plotW
-  const toY = (val: number) => PAD_T + plotH - (Math.max(0, val) / maxY) * plotH
-
-  const p50Points = curve.map((p) => `${toX(p.hour_offset).toFixed(1)},${toY(p.p50_stock).toFixed(1)}`).join(' ')
-  const p90Points = curve.map((p) => `${toX(p.hour_offset).toFixed(1)},${toY(p.p90_stock).toFixed(1)}`).join(' ')
-  const bandPoints = [
-    ...curve.map((p) => `${toX(p.hour_offset).toFixed(1)},${toY(p.p50_stock).toFixed(1)}`),
-    ...[...curve].reverse().map((p) => `${toX(p.hour_offset).toFixed(1)},${toY(p.p90_stock).toFixed(1)}`),
-  ].join(' ')
-
-  const safetyVal = curve[0]?.safety_stock ?? item.safety_stock
-  const reorderVal = curve[0]?.reorder_point ?? item.reorder_point
-  const safetyY = toY(safetyVal)
-  const reorderY = toY(reorderVal)
-
+  const maxY = Math.max(50, item.safety_stock * 1.3, item.reorder_point * 1.25, ...curve.map((point) => Math.max(point.p50_stock, point.p90_stock))) * 1.1
+  const toX = (hour: number) => PAD_L + (hour / maxHour) * plotW
+  const toY = (value: number) => PAD_T + plotH - (Math.max(0, value) / maxY) * plotH
+  const expectedPoints = curve.map((point) => `${toX(point.hour_offset).toFixed(1)},${toY(point.p50_stock).toFixed(1)}`).join(' ')
+  const stressPoints = curve.map((point) => `${toX(point.hour_offset).toFixed(1)},${toY(point.p90_stock).toFixed(1)}`).join(' ')
+  const bandPoints = [...curve.map((point) => `${toX(point.hour_offset).toFixed(1)},${toY(point.p50_stock).toFixed(1)}`), ...[...curve].reverse().map((point) => `${toX(point.hour_offset).toFixed(1)},${toY(point.p90_stock).toFixed(1)}`)].join(' ')
+  const reorderY = toY(curve[0]?.reorder_point ?? item.reorder_point)
+  const safetyY = toY(curve[0]?.safety_stock ?? item.safety_stock)
+  const risk = Math.round(item.forecast.stockout_probability * 100)
   return (
-    <section className="manila-card rounded-lg p-3.5">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <div className="flex items-center gap-2">
-            <TrendingDown className="h-4 w-4 text-[#3A3128]" />
-            <h3 className="font-mono text-xs font-extrabold uppercase tracking-wider text-[#1E1B18]">
-              48h Inventory Runway Forecast — {item.hub_name}
-            </h3>
-          </div>
-          <p className="mt-0.5 text-xs text-[#5C5248]">
-            {item.sku_name} ({item.sku_id}) · Effective burn{' '}
-            <span className="font-mono font-bold text-[#1E1B18]">
-              {item.forecast.effective_daily_burn.toFixed(0)} {item.unit}/day
-            </span>{' '}
-            (±{item.forecast.demand_volatility_daily.toFixed(0)} σ)
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-          <span className="rounded border border-[#C7B083] bg-[#F6F1E7] px-2 py-0.5 font-bold text-[#1E1B18]">
-            Runway: {item.forecast.runway_hours.toFixed(1)}h
-          </span>
-          <span
-            className={`rounded px-2 py-0.5 font-bold ${
-              item.forecast.stockout_probability >= 0.65
-                ? 'border border-red-800 bg-red-100 text-red-900'
-                : item.forecast.stockout_probability >= 0.35
-                  ? 'border border-amber-700 bg-amber-100 text-amber-900'
-                  : 'border border-emerald-700 bg-emerald-100 text-emerald-900'
-            }`}
-          >
-            Stockout Prob: {Math.round(item.forecast.stockout_probability * 100)}%
-          </span>
-        </div>
+    <section className="surface-card p-5" aria-labelledby="forecast-title">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div><div className="flex items-center gap-2"><TrendingDown className="h-4 w-4 text-[var(--muted)]" /><h2 id="forecast-title" className="section-title">Stock forecast</h2></div><p className="section-description">{item.sku_name} · {item.hub_name}</p></div>
+        <span className={`status-pill ${risk >= 65 ? 'status-at_risk' : risk >= 35 ? 'status-silent' : 'status-on_time'}`}>{risk}% chance of running out</span>
       </div>
-
-      <div className="mt-3 rounded border border-[#D4BC8B] bg-[#F6F1E7] p-2">
-        <svg
-          viewBox={`0 0 ${CHART_W} ${CHART_H}`}
-          className="h-48 w-full"
-          role="img"
-          aria-label={`Forecast curve for ${item.hub_id} ${item.sku_id}`}
-        >
-          {/* Horizontal grid lines */}
-          {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
-            const val = maxY * frac
-            const y = toY(val)
-            return (
-              <g key={frac}>
-                <line
-                  x1={PAD_L}
-                  y1={y}
-                  x2={CHART_W - PAD_R}
-                  y2={y}
-                  stroke="#E4D6BA"
-                  strokeWidth="1"
-                />
-                <text
-                  x={PAD_L - 6}
-                  y={y + 3}
-                  textAnchor="end"
-                  className="fill-[#6E532C] font-mono text-[9px]"
-                >
-                  {Math.round(val)}
-                </text>
-              </g>
-            )
+      <div className="mt-4 grid grid-cols-3 gap-3">
+        <div className="soft-card p-3"><div className="detail-label">Available now</div><div className="detail-value">{item.available.toFixed(0)} {item.unit}</div></div>
+        <div className="soft-card p-3"><div className="detail-label">Stock lasts about</div><div className="detail-value">{formatDuration(item.forecast.runway_hours * 60)}</div></div>
+        <div className="soft-card p-3"><div className="detail-label">Expected daily use</div><div className="detail-value">{item.forecast.effective_daily_burn.toFixed(0)} {item.unit}</div></div>
+      </div>
+      <div className="mt-4">
+        <svg viewBox={`0 0 ${CHART_W} ${CHART_H}`} className="h-52 w-full" role="img" aria-label={`Stock forecast for ${item.sku_name} at ${item.hub_name}`}>
+          {[0, 0.25, 0.5, 0.75, 1].map((fraction) => {
+            const value = maxY * fraction
+            const y = toY(value)
+            return <g key={fraction}><line x1={PAD_L} y1={y} x2={CHART_W - PAD_R} y2={y} stroke="#e7edf3" /><text x={PAD_L - 7} y={y + 3} textAnchor="end" fill="#8795a7" fontSize="10">{Math.round(value)}</text></g>
           })}
-
-          {/* Reorder point dashed line */}
-          <line
-            x1={PAD_L}
-            y1={reorderY}
-            x2={CHART_W - PAD_R}
-            y2={reorderY}
-            stroke="#D97706"
-            strokeWidth="1.2"
-            strokeDasharray="5 4"
-          />
-          <text
-            x={CHART_W - PAD_R - 2}
-            y={reorderY - 4}
-            textAnchor="end"
-            className="fill-amber-800 font-mono text-[9px] font-bold"
-          >
-            Reorder ({Math.round(reorderVal)})
-          </text>
-
-          {/* Safety stock dashed line */}
-          <line
-            x1={PAD_L}
-            y1={safetyY}
-            x2={CHART_W - PAD_R}
-            y2={safetyY}
-            stroke="#B91C1C"
-            strokeWidth="1.2"
-            strokeDasharray="3 3"
-          />
-          <text
-            x={PAD_L + 4}
-            y={safetyY - 4}
-            textAnchor="start"
-            className="fill-red-800 font-mono text-[9px] font-bold"
-          >
-            Safety ({Math.round(safetyVal)})
-          </text>
-
-          {/* P50 <-> P90 shaded confidence envelope */}
-          {curve.length > 1 && <polygon points={bandPoints} fill="rgba(180, 83, 9, 0.14)" />}
-
-          {/* P90 stress curve */}
-          {curve.length > 1 && (
-            <polyline
-              fill="none"
-              stroke="#B45309"
-              strokeWidth="1.8"
-              strokeDasharray="4 3"
-              points={p90Points}
-            />
-          )}
-
-          {/* P50 expected curve */}
-          {curve.length > 1 && (
-            <polyline
-              fill="none"
-              stroke="#1E1B18"
-              strokeWidth="2.5"
-              strokeLinejoin="round"
-              points={p50Points}
-            />
-          )}
-
-          {/* Data nodes + inbound arrival highlights */}
-          {curve.map((pt) => {
-            const cx = toX(pt.hour_offset)
-            const cy = toY(pt.p50_stock)
-            const hasArrival = pt.inbound_arrival_units > 0
-            return (
-              <g key={pt.hour_offset}>
-                <circle
-                  cx={cx}
-                  cy={cy}
-                  r={hasArrival ? 4.5 : 2.5}
-                  fill={hasArrival ? '#15803D' : '#1E1B18'}
-                  stroke="#F6F1E7"
-                  strokeWidth="1"
-                />
-                {hasArrival && (
-                  <text
-                    x={cx}
-                    y={Math.max(PAD_T + 10, cy - 8)}
-                    textAnchor="middle"
-                    className="fill-emerald-800 font-mono text-[9px] font-bold"
-                  >
-                    +{Math.round(pt.inbound_arrival_units)}
-                  </text>
-                )}
-                <text
-                  x={cx}
-                  y={CHART_H - 8}
-                  textAnchor="middle"
-                  className="fill-[#5C5248] font-mono text-[9px]"
-                >
-                  {pt.label}
-                </text>
-              </g>
-            )
+          <line x1={PAD_L} y1={reorderY} x2={CHART_W - PAD_R} y2={reorderY} stroke="#d99a35" strokeDasharray="4 4" />
+          <text x={CHART_W - PAD_R} y={reorderY - 5} textAnchor="end" fill="#a66c13" fontSize="10">Time to restock</text>
+          <line x1={PAD_L} y1={safetyY} x2={CHART_W - PAD_R} y2={safetyY} stroke="#d65c64" strokeDasharray="3 3" />
+          <text x={PAD_L + 3} y={safetyY - 5} fill="#bc5057" fontSize="10">Minimum stock</text>
+          {curve.length > 1 ? <polygon points={bandPoints} fill="rgba(55,121,223,0.09)" /> : null}
+          {curve.length > 1 ? <polyline fill="none" stroke="#9ab7df" strokeWidth="1.5" strokeDasharray="4 3" points={stressPoints} /> : null}
+          {curve.length > 1 ? <polyline fill="none" stroke="#3779df" strokeWidth="2.5" strokeLinejoin="round" points={expectedPoints} /> : null}
+          {curve.map((point) => {
+            const x = toX(point.hour_offset)
+            const y = toY(point.p50_stock)
+            return <g key={point.hour_offset}><circle cx={x} cy={y} r={point.inbound_arrival_units > 0 ? 4 : 2.5} fill={point.inbound_arrival_units > 0 ? '#36956e' : '#3779df'} stroke="#fff" strokeWidth="1.5" />{point.inbound_arrival_units > 0 ? <text x={x} y={Math.max(PAD_T + 8, y - 8)} textAnchor="middle" fill="#27865f" fontSize="10">+{Math.round(point.inbound_arrival_units)}</text> : null}<text x={x} y={CHART_H - 8} textAnchor="middle" fill="#8795a7" fontSize="10">{point.label === 'Now' ? 'Now' : point.label.replace('+', '')}</text></g>
           })}
         </svg>
-
-        <div className="mt-1 flex flex-wrap items-center justify-between gap-2 border-t border-[#E4D6BA] pt-1.5 text-[10px] text-[#5C5248]">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="flex items-center gap-1 font-mono font-bold text-[#1E1B18]">
-              <span className="inline-block h-0.5 w-3 bg-[#1E1B18]" /> P50 Expected
-            </span>
-            <span className="flex items-center gap-1 font-mono text-amber-800">
-              <span className="inline-block h-0.5 w-3 border-t-2 border-dashed border-amber-700" /> P90 Demand Stress
-            </span>
-            <span className="flex items-center gap-1 font-mono text-emerald-800">
-              <span className="inline-block h-2 w-2 rounded-full bg-emerald-700" /> Inbound CP1 Arrival
-            </span>
-          </div>
-          {item.forecast.predicted_stockout_at && (
-            <span className="font-mono font-bold text-red-800">
-              Predicted stockout: {formatUtcTime(item.forecast.predicted_stockout_at)}
-            </span>
-          )}
-        </div>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-[var(--muted)]"><span className="flex items-center gap-1.5"><span className="h-0.5 w-4 bg-[var(--blue)]" />Expected stock</span><span className="flex items-center gap-1.5"><span className="w-4 border-t border-dashed border-[#9ab7df]" />If demand is higher</span><span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-[var(--green)]" />Incoming stock</span></div>
       </div>
-
-      {/* Causal Risk Drivers */}
-      <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11px]">
-        {item.forecast.risk_drivers.length > 0 ? (
-          item.forecast.risk_drivers.map((driver, idx) => (
-            <span
-              key={idx}
-              className="flex items-center gap-1 rounded border border-red-300 bg-red-50 px-2 py-0.5 font-medium text-red-900"
-            >
-              <AlertTriangle className="h-3 w-3 shrink-0" />
-              {driver}
-            </span>
-          ))
-        ) : (
-          <span className="flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 font-medium text-emerald-900">
-            <PackageCheck className="h-3 w-3 shrink-0" />
-            Stock and inbound CP1 shipments cover 48h demand cleanly.
-          </span>
-        )}
+      <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[var(--line)] pt-4 text-xs">
+        {item.forecast.risk_drivers.length ? item.forecast.risk_drivers.map((driver, index) => <span key={index} className="rounded-lg bg-[var(--amber-soft)] px-3 py-2 leading-relaxed text-[var(--amber)]">{readableRisk(driver)}</span>) : <span className="flex items-center gap-1.5 text-[var(--green)]"><PackageCheck className="h-4 w-4" />Current and incoming stock should cover expected demand.</span>}
+        {item.forecast.predicted_stockout_at ? <span className="ml-auto text-[var(--red)]">May run out {formatDateTime(item.forecast.predicted_stockout_at)}</span> : null}
       </div>
     </section>
   )

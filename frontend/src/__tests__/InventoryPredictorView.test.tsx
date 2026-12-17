@@ -211,23 +211,26 @@ describe('InventoryPredictorView', () => {
       />
     )
 
-    expect(screen.getByRole('img', { name: /Forecast curve for HUB-ECITY SKU-COPY-20/i })).toBeInTheDocument()
-    expect(screen.getByText(/SHP-101 is AT RISK/i)).toBeInTheDocument()
-    expect(screen.getByText(/Detected SHP-101 at_risk/i)).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: /Stock forecast for 20lb Copy Paper.*Electronic City/i })).toBeInTheDocument()
+    expect(screen.getAllByText('An incoming delivery may arrive later than expected.').length).toBeGreaterThan(0)
+    expect(screen.getByText('1 suggestions')).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('scan_inventory')
+    expect(document.body).not.toHaveTextContent('RUN-ABCDEF12')
+    expect(document.body).not.toHaveTextContent('RST-1001')
 
-    await user.click(screen.getByRole('button', { name: /Approve & Dispatch/i }))
+    await user.click(screen.getByRole('button', { name: /Approve restock/i }))
     expect(onApproveRestock).toHaveBeenCalledWith('RST-1001', 140, 'HUB-CENTRAL')
 
-    await user.click(screen.getByRole('button', { name: /Surge 3x/i }))
+    await user.click(screen.getByRole('button', { name: /Demo: increase demand/i }))
     expect(onDemandSurge).toHaveBeenCalledWith('HUB-ECITY', 'SKU-COPY-20')
 
-    await user.click(screen.getByRole('button', { name: /SUP-01/i }))
+    await user.click(screen.getByRole('button', { name: /Peenya Paper & Pulp Hub/i }))
     expect(onSupplierOutage).toHaveBeenCalledWith('SUP-01')
 
     await user.click(screen.getByLabelText('Enable Autopilot'))
     expect(onToggleAutopilot).toHaveBeenCalledWith(true, 15000)
 
-    await user.click(screen.getByRole('button', { name: /Which hub stocks out first\?/i }))
-    expect(await screen.findByText(/Electronic City HUB-ECITY stocks out first/i)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Which warehouse runs out first\?/i }))
+    expect(await screen.findByText(/Electronic City the warehouse stocks out first/i)).toBeInTheDocument()
   })
 })

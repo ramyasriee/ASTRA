@@ -2,16 +2,12 @@ import { Radio, Smartphone } from 'lucide-react'
 import type { TelemetrySource } from '../lib/types'
 
 export function ShipmentSourceBadge({ source }: { source?: TelemetrySource }) {
-  if (source === 'phone') {
-    return (
-      <span className="inline-flex items-center gap-1 rounded border border-cyan-700 bg-cyan-100 px-1.5 py-0.5 font-mono text-[9px] font-black uppercase text-cyan-950">
-        <Smartphone className="h-2.5 w-2.5" /> Live GPS
-      </span>
-    )
-  }
+  const isPhone = source === 'phone'
+  const Icon = isPhone ? Smartphone : Radio
   return (
-    <span className="inline-flex items-center gap-1 rounded border border-[#8C6D3F] bg-[#F8EED8] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-[#6E532C]">
-      <Radio className="h-2.5 w-2.5" /> Demo sim
+    <span className="source-pill" title={isPhone ? 'Location comes from the driver’s phone' : 'Demonstration movement, not a real vehicle'}>
+      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+      {isPhone ? 'Phone location' : 'Demo movement'}
     </span>
   )
 }

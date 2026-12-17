@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import { validateStyleMin } from '@maplibre/maplibre-gl-style-spec'
 import { describe, expect, it, vi } from 'vitest'
 import maplibregl from 'maplibre-gl'
-import { LiveMap } from '../components/LiveMap'
+import LiveMap from '../components/LiveMap'
 import type { ShipmentSummary } from '../lib/types'
 
 function makeShipment(id: string, routeProvider: ShipmentSummary['route_provider']): ShipmentSummary {
@@ -50,8 +50,8 @@ describe('LiveMap route layers', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByLabelText('Shipment SHP-ROAD')).toBeInTheDocument()
-      expect(screen.getByLabelText('Shipment SHP-FALLBACK')).toBeInTheDocument()
+      expect(screen.getAllByRole('button', { name: 'Delivery for Test customer' })).toHaveLength(2)
+      expect(screen.getAllByLabelText('Delivery for Test customer')).toHaveLength(2)
       expect(addLayer).toHaveBeenCalledTimes(3)
       expect(setData).toHaveBeenCalled()
     })

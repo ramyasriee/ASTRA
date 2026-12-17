@@ -2,34 +2,38 @@ import type { ShipmentStatus } from './types'
 
 export const STATUS_META: Record<
   ShipmentStatus,
-  { label: string; color: string; sortRank: number; pillClass: string; isAlert: boolean }
+  { label: string; description: string; color: string; sortRank: number; pillClass: string; isAlert: boolean }
 > = {
   silent: {
-    label: 'SILENT',
-    color: '#F59E0B',
+    label: 'Location unavailable',
+    description: 'No recent location updates',
+    color: '#D99A35',
     sortRank: 0,
-    pillClass: 'stamp-alert',
+    pillClass: 'status-silent',
     isAlert: true,
   },
   at_risk: {
-    label: 'AT RISK',
-    color: '#EF4444',
+    label: 'May arrive late',
+    description: 'Expected after the promised arrival',
+    color: '#D65C64',
     sortRank: 1,
-    pillClass: 'stamp-alert',
+    pillClass: 'status-at_risk',
     isAlert: true,
   },
   on_time: {
-    label: 'On Time',
-    color: '#22C55E',
+    label: 'On the way',
+    description: 'Expected by the promised arrival',
+    color: '#36956E',
     sortRank: 2,
-    pillClass: 'border border-emerald-700 bg-emerald-100 text-emerald-900',
+    pillClass: 'status-on_time',
     isAlert: false,
   },
   delivered: {
     label: 'Delivered',
-    color: '#38BDF8',
+    description: 'Delivery completed',
+    color: '#4B83D7',
     sortRank: 3,
-    pillClass: 'border border-sky-700 bg-sky-100 text-sky-900',
+    pillClass: 'status-delivered',
     isAlert: false,
   },
 }
