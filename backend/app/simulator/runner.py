@@ -49,11 +49,20 @@ class SimulatorRunner:
         self._base_url = base_url.rstrip("/")
         self._tick_seconds = tick_seconds
         self.speed = speed
+        self._transport: httpx.AsyncBaseTransport | None = None
         self._progress: dict[str, float] = {}
         self._silenced: set[str] = set()
         self._delayed_minutes: dict[str, int] = {}
         self._last_events: dict[str, dict[str, Any]] = {}
         self._running = False
+
+    def set_transport(self, transport: httpx.AsyncBaseTransport | None) -> None:
+        self._transport = transport
+
+    def _make_client(self) -> httpx.AsyncClient:
+        if self._transport is not None:
+            return httpx.AsyncClient(transport=self._transport, base_url="http://test")
+        return httpx.AsyncClient(base_url=self._base_url)
 
     def reset(self) -> None:
         self._progress.clear()
@@ -68,7 +77,7 @@ class SimulatorRunner:
         self._silenced.add(shipment_id)
 
     async def _post_event(self, client: httpx.AsyncClient, event_body: dict[str, Any]) -> dict[str, Any]:
-        resp = await client.post(f"{self._base_url}/api/events", json=event_body, timeout=5.0)
+        resp = await client.post("/api/events", json=event_body, timeout=5.0)
         resp.raise_for_status()
         self._last_events[event_body["shipment_id"]] = event_body
         return resp.json()
@@ -103,7 +112,7 @@ class SimulatorRunner:
             },
             "occurred_at": utc_now().isoformat(),
         }
-        async with httpx.AsyncClient() as client:
+        async with self._make_client() as client:
             return await self._post_event(client, event_body)
 
     async def send_duplicate_event(self, shipment_id: str) -> dict[str, Any]:
@@ -129,8 +138,8 @@ class SimulatorRunner:
                     "occurred_at": occurred.isoformat(),
                 }
 
-        async with httpx.AsyncClient() as client:
-            resp = await client.post(f"{self._base_url}/api/events", json=event_body, timeout=5.0)
+        async with self._make_client() as client:
+            resp = await client.post("/api/events", json=event_body, timeout=5.0)
             resp.raise_for_status()
             return resp.json()
 
@@ -193,7 +202,7 @@ class SimulatorRunner:
         self._running = True
         # Brief delay so FastAPI completes startup and starts listening
         await asyncio.sleep(1.0)
-        async with httpx.AsyncClient() as client:
+        async with self._make_client() as client:
             while self._running:
                 try:
                     await self.step_once(client)

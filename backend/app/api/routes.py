@@ -71,7 +71,15 @@ async def chaos_delay(shipment_id: str, request: Request) -> dict[str, object]:
 
 
 @router.post("/api/chaos/silence/{shipment_id}")
-async def chaos_silence(shipment_id: str, request: Request) -> dict[str, object]:
+async def chaos_silence(
+    shipment_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, object]:
+    try:
+        await get_shipment_detail(session, shipment_id)
+    except ShipmentNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=f"Shipment {shipment_id} not found") from exc
     simulator = request.app.state.simulator
     simulator.silence_shipment(shipment_id)
     return {
