@@ -593,12 +593,27 @@ async def reset_demo_data(session: AsyncSession) -> None:
     await _populate_seed_rows(session)
 
 
-async def reset_demo_and_broadcast(session: AsyncSession, simulator: object, ws_manager: object) -> int:
+async def reset_demo_and_broadcast(
+    session: AsyncSession,
+    simulator: object,
+    ws_manager: object,
+    settings: object | None = None,
+) -> int:
+    from app.config import get_settings
     from app.services.ingestion import build_state_sync_message
+    from app.services.restock_agent import run_restock_agent
 
+    resolved_settings = settings or get_settings()
     async with simulator.lock:  # type: ignore[attr-defined]
         simulator.reset()  # type: ignore[attr-defined]
         await reset_demo_data(session)
-        sync_msg = await build_state_sync_message(session)
+        await run_restock_agent(
+            session=session,
+            trigger="demo_reset",
+            settings=resolved_settings,  # type: ignore[arg-type]
+            simulator=None,
+            ws_manager=None,
+        )
+        sync_msg = await build_state_sync_message(session, resolved_settings)  # type: ignore[arg-type]
     await ws_manager.broadcast_json(sync_msg)  # type: ignore[attr-defined]
     return len(sync_msg["dashboard"]["shipments"])

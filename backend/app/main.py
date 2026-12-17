@@ -4,11 +4,14 @@ import logging
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import func, select
 
 from app.api.routes import router
 from app.config import Settings, get_settings
 from app.db import Base, make_engine, make_session_factory
+from app.models.tables import AgentRun
 from app.services.ingestion import build_state_sync_message, check_silent_shipments
+from app.services.restock_agent import run_restock_agent
 from app.services.seed import seed_if_empty
 from app.simulator.runner import SimulatorRunner
 from app.ws.manager import ConnectionManager
@@ -26,6 +29,8 @@ async def _silence_loop(app: FastAPI) -> None:
                         session,
                         threshold_seconds=settings.silence_threshold_seconds,
                         ws_manager=app.state.ws_manager,
+                        settings=settings,
+                        simulator=app.state.simulator,
                     )
         except asyncio.CancelledError:
             raise
@@ -64,6 +69,9 @@ def create_app(
             base_url=settings.resolved_simulator_base_url,
             tick_seconds=settings.simulator_tick_seconds,
             speed=settings.simulator_speed,
+            inventory_hours_per_tick=settings.inventory_hours_per_tick,
+            ws_manager=ws_manager,
+            settings=settings,
         )
 
         app.state.settings = settings
@@ -77,6 +85,15 @@ def create_app(
 
         async with session_factory() as session:
             await seed_if_empty(session)
+            run_count = (await session.execute(select(func.count()).select_from(AgentRun))).scalar_one()
+            if run_count == 0:
+                await run_restock_agent(
+                    session=session,
+                    trigger="startup_baseline",
+                    settings=settings,
+                    simulator=None,
+                    ws_manager=None,
+                )
 
         tasks: list[asyncio.Task[None]] = []
         if run_silence:
@@ -112,7 +129,7 @@ def create_app(
         await ws_manager.connect(websocket)
         try:
             async with app.state.session_factory() as session:
-                sync_msg = await build_state_sync_message(session)
+                sync_msg = await build_state_sync_message(session, app.state.settings)
             await websocket.send_json(sync_msg)
             while True:
                 await websocket.receive_text()

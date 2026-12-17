@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
+from app.config import Settings, get_settings
 from app.models.schemas import (
     DashboardKPIs,
     DashboardResponse,
@@ -17,7 +18,17 @@ from app.models.schemas import (
     ShipmentDetailResponse,
     ShipmentSummary,
 )
-from app.models.tables import Event, Order, Promise, Shipment, ensure_utc, utc_now
+from app.models.tables import (
+    Event,
+    InventoryItem,
+    Order,
+    Promise,
+    RestockRecommendation,
+    Shipment,
+    ShipmentInventoryLink,
+    ensure_utc,
+    utc_now,
+)
 from app.ws.manager import ConnectionManager
 
 
@@ -36,7 +47,10 @@ def _shipment_base_query():
     )
 
 
-def _to_shipment_summary(shipment: Shipment) -> ShipmentSummary:
+def _to_shipment_summary(
+    shipment: Shipment,
+    link: ShipmentInventoryLink | None = None,
+) -> ShipmentSummary:
     order = shipment.order
     promise = order.promise
     assert promise is not None
@@ -59,7 +73,24 @@ def _to_shipment_summary(shipment: Shipment) -> ShipmentSummary:
         last_lat=shipment.last_lat,
         last_lng=shipment.last_lng,
         last_event_at=ensure_utc(shipment.last_event_at),
+        shipment_kind=link.shipment_kind if link is not None else "customer_delivery",
+        hub_id=link.hub_id if link is not None else None,
+        sku_id=link.sku_id if link is not None else None,
     )
+
+
+async def _load_links_by_shipment(
+    session: AsyncSession,
+    shipment_ids: list[str],
+) -> dict[str, ShipmentInventoryLink]:
+    if not shipment_ids:
+        return {}
+    links = (
+        await session.execute(
+            select(ShipmentInventoryLink).where(ShipmentInventoryLink.shipment_id.in_(shipment_ids))
+        )
+    ).scalars().all()
+    return {link.shipment_id: link for link in links}
 
 
 def compute_kpis(shipments: list[ShipmentSummary]) -> DashboardKPIs:
@@ -91,7 +122,9 @@ async def ensure_shipment_exists(session: AsyncSession, shipment_id: str) -> str
 async def list_shipments_dashboard(session: AsyncSession) -> DashboardResponse:
     stmt = _shipment_base_query().order_by(Shipment.id)
     result = await session.execute(stmt)
-    shipments = [_to_shipment_summary(s) for s in result.scalars().all()]
+    rows = result.scalars().all()
+    links_map = await _load_links_by_shipment(session, [s.id for s in rows])
+    shipments = [_to_shipment_summary(s, links_map.get(s.id)) for s in rows]
     return DashboardResponse(
         simulated=True,
         kpis=compute_kpis(shipments),
@@ -99,12 +132,33 @@ async def list_shipments_dashboard(session: AsyncSession) -> DashboardResponse:
     )
 
 
-async def build_state_sync_message(session: AsyncSession) -> dict[str, Any]:
+async def build_inventory_updated_message(
+    session: AsyncSession,
+    settings: Settings | None = None,
+) -> dict[str, Any]:
+    from app.services.restock_agent import build_inventory_dashboard
+
+    inv_dashboard = await build_inventory_dashboard(session, settings or get_settings())
+    return {
+        "type": "inventory_updated",
+        "simulated": True,
+        "inventory": inv_dashboard.model_dump(mode="json"),
+    }
+
+
+async def build_state_sync_message(
+    session: AsyncSession,
+    settings: Settings | None = None,
+) -> dict[str, Any]:
+    from app.services.restock_agent import build_inventory_dashboard
+
     dashboard = await list_shipments_dashboard(session)
+    inv_dashboard = await build_inventory_dashboard(session, settings or get_settings())
     return {
         "type": "state_sync",
         "simulated": True,
         "dashboard": dashboard.model_dump(mode="json"),
+        "inventory": inv_dashboard.model_dump(mode="json"),
     }
 
 
@@ -118,6 +172,7 @@ async def get_shipment_detail(session: AsyncSession, shipment_id: str) -> Shipme
     if shipment is None:
         raise ShipmentNotFoundError(shipment_id)
 
+    links_map = await _load_links_by_shipment(session, [shipment.id])
     events = [
         EventOut(
             event_id=str(ev.event_id),
@@ -131,7 +186,7 @@ async def get_shipment_detail(session: AsyncSession, shipment_id: str) -> Shipme
     ]
     return ShipmentDetailResponse(
         simulated=True,
-        shipment=_to_shipment_summary(shipment),
+        shipment=_to_shipment_summary(shipment, links_map.get(shipment.id)),
         events=events,
     )
 
@@ -158,6 +213,10 @@ def _parse_coord(value: object, name: str) -> float:
         raise InvalidEventPayloadError(f"Invalid payload.{name}: {value}") from exc
     if not math.isfinite(parsed):
         raise InvalidEventPayloadError(f"payload.{name} must be a finite number")
+    if name == "lat" and not (-90.0 <= parsed <= 90.0):
+        raise InvalidEventPayloadError("payload.lat must be between -90 and 90")
+    if name == "lng" and not (-180.0 <= parsed <= 180.0):
+        raise InvalidEventPayloadError("payload.lng must be between -180 and 180")
     return parsed
 
 
@@ -165,6 +224,8 @@ async def ingest_event(
     session: AsyncSession,
     event_in: EventIn,
     ws_manager: ConnectionManager | None = None,
+    settings: Settings | None = None,
+    simulator: Any | None = None,
 ) -> EventIngestResult:
     event_id_str = str(event_in.event_id)
 
@@ -269,6 +330,7 @@ async def ingest_event(
     current_eta = ensure_utc(shipment.eta)
     assert due_at is not None and current_eta is not None
 
+    prev_status = shipment.status
     if event_in.type == "delivered" or payload.get("delivered") is True:
         shipment.status = "delivered"
     elif current_eta > due_at:
@@ -277,19 +339,76 @@ async def ingest_event(
         shipment.status = "on_time"
     promise.status = shipment.status
 
+    inventory_trigger: str | None = None
+    if shipment.status == "delivered" and prev_status != "delivered":
+        link = (
+            await session.execute(
+                select(ShipmentInventoryLink).where(ShipmentInventoryLink.shipment_id == shipment.id)
+            )
+        ).scalar_one_or_none()
+        if link is not None and not link.credited:
+            inv_item = (
+                await session.execute(
+                    select(InventoryItem).where(
+                        InventoryItem.hub_id == link.hub_id,
+                        InventoryItem.sku_id == link.sku_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if inv_item is not None:
+                inv_item.on_hand = round(float(inv_item.on_hand) + float(link.quantity), 1)
+                inv_item.updated_at = utc_now()
+            link.credited = True
+            matched_recs = (
+                await session.execute(
+                    select(RestockRecommendation).where(
+                        RestockRecommendation.dispatched_shipment_id == shipment.id
+                    )
+                )
+            ).scalars().all()
+            for rec in matched_recs:
+                rec.status = "fulfilled"
+                rec.resolved_at = utc_now()
+            inventory_trigger = f"shipment_delivered:{shipment.id}"
+    elif shipment.status != prev_status and (
+        shipment.status in ("at_risk", "silent") or prev_status in ("at_risk", "silent")
+    ):
+        inventory_trigger = f"shipment_{shipment.status}:{shipment.id}"
+
     await session.commit()
 
-    if ws_manager is not None and ws_manager.active_count > 0:
-        dashboard = await list_shipments_dashboard(session)
-        updated_summary = next(s for s in dashboard.shipments if s.id == shipment.id)
-        await ws_manager.broadcast_json(
-            {
-                "type": "shipment_updated",
-                "simulated": True,
-                "shipment": updated_summary.model_dump(mode="json"),
-                "kpis": dashboard.kpis.model_dump(mode="json"),
-            }
+    resolved_settings = settings or get_settings()
+    auto_dispatched = 0
+    if inventory_trigger is not None:
+        from app.services.restock_agent import run_restock_agent
+
+        run = await run_restock_agent(
+            session=session,
+            trigger=inventory_trigger,
+            settings=resolved_settings,
+            simulator=simulator,
+            ws_manager=None,
         )
+        auto_dispatched = run.auto_dispatched_count
+
+    if ws_manager is not None and ws_manager.active_count > 0:
+        if auto_dispatched > 0:
+            await ws_manager.broadcast_json(await build_state_sync_message(session, resolved_settings))
+        else:
+            dashboard = await list_shipments_dashboard(session)
+            updated_summary = next(s for s in dashboard.shipments if s.id == shipment.id)
+            await ws_manager.broadcast_json(
+                {
+                    "type": "shipment_updated",
+                    "simulated": True,
+                    "shipment": updated_summary.model_dump(mode="json"),
+                    "kpis": dashboard.kpis.model_dump(mode="json"),
+                }
+            )
+            if inventory_trigger is not None:
+                await ws_manager.broadcast_json(
+                    await build_inventory_updated_message(session, resolved_settings)
+                )
 
     return EventIngestResult(
         status="accepted",
@@ -304,6 +423,8 @@ async def check_silent_shipments(
     threshold_seconds: int,
     ws_manager: ConnectionManager | None = None,
     now: datetime | None = None,
+    settings: Settings | None = None,
+    simulator: Any | None = None,
 ) -> list[str]:
     current_time = ensure_utc(now) or utc_now()
     cutoff = current_time - timedelta(seconds=threshold_seconds)
@@ -332,7 +453,18 @@ async def check_silent_shipments(
 
     if marked_ids:
         await session.commit()
+        resolved_settings = settings or get_settings()
+        from app.services.restock_agent import run_restock_agent
+
+        await run_restock_agent(
+            session=session,
+            trigger=f"silence_detected:{','.join(marked_ids)}",
+            settings=resolved_settings,
+            simulator=simulator,
+            ws_manager=None,
+            now=current_time,
+        )
         if ws_manager is not None:
-            await ws_manager.broadcast_json(await build_state_sync_message(session))
+            await ws_manager.broadcast_json(await build_state_sync_message(session, resolved_settings))
 
     return marked_ids

@@ -435,6 +435,17 @@ async def run_restock_agent(
     ).scalars().all()
     pending_by_key = {f"{r.hub_id}:{r.sku_id}": r for r in existing_pending}
 
+    recent_dismissed_cutoff = ref_now - timedelta(minutes=10)
+    recent_dismissed = (
+        await session.execute(
+            select(RestockRecommendation).where(
+                RestockRecommendation.status == "dismissed",
+                RestockRecommendation.resolved_at >= recent_dismissed_cutoff,
+            )
+        )
+    ).scalars().all()
+    dismissed_keys = {f"{r.hub_id}:{r.sku_id}" for r in recent_dismissed}
+
     # Check active replenishment shipments already inbound so we don't double-recommend
     active_replenishments = (
         await session.execute(
@@ -486,7 +497,7 @@ async def run_restock_agent(
     for key, pending_rec in list(pending_by_key.items()):
         fc = forecasts.get(key)
         if fc is not None and fc.risk_tier == "healthy":
-            pending_rec.status = "dismissed"
+            pending_rec.status = "resolved"
             pending_rec.resolved_at = ref_now
 
     for item, fc in sorted(at_risk_items, key=lambda pair: (-pair[1].stockout_probability, pair[1].runway_hours)):
@@ -496,6 +507,13 @@ async def run_restock_agent(
             if key in pending_by_key:
                 pending_by_key[key].status = "approved"
                 pending_by_key[key].resolved_at = ref_now
+            continue
+        if (
+            key in dismissed_keys
+            and key not in pending_by_key
+            and fc.risk_tier == "watch"
+            and trigger == "live_burn_sweep"
+        ):
             continue
 
         hub = hubs_by_id[item.hub_id]
