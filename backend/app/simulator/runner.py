@@ -60,6 +60,7 @@ class SimulatorRunner:
         self._last_events: dict[str, dict[str, Any]] = {}
         self._tick_count: int = 0
         self._running = False
+        self.lock = asyncio.Lock()
 
     def set_transport(self, transport: httpx.AsyncBaseTransport | None) -> None:
         self._transport = transport
@@ -152,6 +153,10 @@ class SimulatorRunner:
             return resp.json()
 
     async def step_once(self, client: httpx.AsyncClient) -> None:
+        async with self.lock:
+            await self._step_once_locked(client)
+
+    async def _step_once_locked(self, client: httpx.AsyncClient) -> None:
         async with self._session_factory() as session:
             stmt = (
                 select(Shipment)
@@ -219,7 +224,7 @@ class SimulatorRunner:
                 }
             )
 
-        semaphore = asyncio.Semaphore(5)
+        semaphore = asyncio.Semaphore(8)
 
         async def _send(event_body: dict[str, Any]) -> None:
             async with semaphore:

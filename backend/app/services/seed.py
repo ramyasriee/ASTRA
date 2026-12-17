@@ -1,7 +1,7 @@
 from datetime import timedelta
 import uuid
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.tables import Event, Order, Promise, Shipment, Supplier, utc_now
@@ -385,20 +385,27 @@ async def seed_if_empty(session: AsyncSession) -> bool:
 
 
 async def reset_demo_data(session: AsyncSession) -> None:
-    await session.execute(delete(Event))
-    await session.execute(delete(Shipment))
-    await session.execute(delete(Promise))
-    await session.execute(delete(Order))
-    await session.execute(delete(Supplier))
-    await session.flush()
+    bind = session.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        await session.execute(
+            text("TRUNCATE TABLE events, shipments, promises, orders, suppliers RESTART IDENTITY CASCADE")
+        )
+    else:
+        await session.execute(delete(Event))
+        await session.execute(delete(Shipment))
+        await session.execute(delete(Promise))
+        await session.execute(delete(Order))
+        await session.execute(delete(Supplier))
+        await session.flush()
     await _populate_seed_rows(session)
 
 
 async def reset_demo_and_broadcast(session: AsyncSession, simulator: object, ws_manager: object) -> int:
     from app.services.ingestion import build_state_sync_message
 
-    simulator.reset()  # type: ignore[attr-defined]
-    await reset_demo_data(session)
-    sync_msg = await build_state_sync_message(session)
+    async with simulator.lock:  # type: ignore[attr-defined]
+        simulator.reset()  # type: ignore[attr-defined]
+        await reset_demo_data(session)
+        sync_msg = await build_state_sync_message(session)
     await ws_manager.broadcast_json(sync_msg)  # type: ignore[attr-defined]
     return len(sync_msg["dashboard"]["shipments"])

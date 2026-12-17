@@ -20,12 +20,13 @@ async def _silence_loop(app: FastAPI) -> None:
     settings: Settings = app.state.settings
     while True:
         try:
-            async with app.state.session_factory() as session:
-                await check_silent_shipments(
-                    session,
-                    threshold_seconds=settings.silence_threshold_seconds,
-                    ws_manager=app.state.ws_manager,
-                )
+            async with app.state.simulator.lock:
+                async with app.state.session_factory() as session:
+                    await check_silent_shipments(
+                        session,
+                        threshold_seconds=settings.silence_threshold_seconds,
+                        ws_manager=app.state.ws_manager,
+                    )
         except asyncio.CancelledError:
             raise
         except Exception as exc:

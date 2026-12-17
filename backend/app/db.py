@@ -40,12 +40,15 @@ def normalize_db_url(url: str) -> tuple[str, dict[str, object]]:
 def make_engine(database_url: str) -> AsyncEngine:
     url, connect_args = normalize_db_url(database_url)
     is_sqlite = url.startswith("sqlite")
-    return create_async_engine(
-        url,
-        echo=False,
-        connect_args=connect_args,
-        pool_pre_ping=not is_sqlite,
-    )
+    kwargs: dict[str, object] = {
+        "echo": False,
+        "connect_args": connect_args,
+        "pool_pre_ping": not is_sqlite,
+    }
+    if not is_sqlite:
+        kwargs["pool_size"] = 10
+        kwargs["max_overflow"] = 10
+    return create_async_engine(url, **kwargs)
 
 
 def make_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
