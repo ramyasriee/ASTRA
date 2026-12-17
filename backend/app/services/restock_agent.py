@@ -6,7 +6,7 @@ import uuid
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.models.schemas import (
     AgentRunOut,
     AgentStepOut,
@@ -41,6 +41,7 @@ from app.models.tables import (
 from app.services.llm_advisor import detect_configured_provider, enrich_recommendation_rationale
 from app.services.hubs import active_hub_ids, deletable_custom_hub_ids, get_hub, hub_states
 from app.services.predictor import compute_all_forecasts
+from app.services.routing import plan_route, save_route_plan
 from app.ws.manager import ConnectionManager
 
 RISK_RANK = {"stocked_out": 3, "critical": 2, "watch": 1, "healthy": 0}
@@ -54,26 +55,6 @@ def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     dl = math.radians(lng2 - lng1)
     a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
     return 2.0 * r * math.asin(min(1.0, math.sqrt(a)))
-
-
-def _interpolate_route_points(
-    start_lat: float,
-    start_lng: float,
-    end_lat: float,
-    end_lng: float,
-    points: int = 5,
-) -> list[list[float]]:
-    """Generate a smooth 5-point route polyline for newly dispatched replenishment trucks."""
-    route: list[list[float]] = []
-    for i in range(points):
-        t = i / (points - 1)
-        route.append(
-            [
-                round(start_lat + (end_lat - start_lat) * t, 4),
-                round(start_lng + (end_lng - start_lng) * t, 4),
-            ]
-        )
-    return route
 
 
 async def get_or_create_control_state(session: AsyncSession, settings: Settings) -> AgentControlState:
@@ -257,6 +238,7 @@ async def dispatch_restock_order(
     rec = (
         await session.execute(select(RestockRecommendation).where(RestockRecommendation.id == rec_id))
     ).scalar_one_or_none()
+    resolved_settings = settings or get_settings()
     if rec is None:
         raise KeyError(f"Recommendation {rec_id} not found")
     if rec.status in ("approved", "auto_dispatched", "fulfilled") and rec.dispatched_shipment_id:
@@ -331,7 +313,8 @@ async def dispatch_restock_order(
     prm_id = f"PRM-{6000 + seq}"
     due_at = now + timedelta(minutes=eta_minutes + 30)
     eta = now + timedelta(minutes=eta_minutes)
-    route = _interpolate_route_points(start_lat, start_lng, hub.lat, hub.lng)
+    planned = await plan_route((start_lat, start_lng), (hub.lat, hub.lng), resolved_settings)
+    route = [[lat, lng] for lat, lng in planned.points]
 
     session.add(
         Order(
@@ -368,6 +351,7 @@ async def dispatch_restock_order(
     )
     session.add(shipment)
     await session.flush()
+    await save_route_plan(session, shp_id, planned)
     session.add(
         Event(
             event_id=str(uuid.uuid4()),
@@ -380,6 +364,10 @@ async def dispatch_restock_order(
                 "source_type": chosen_type,
                 "recommendation_id": rec.id,
                 "autopilot": auto,
+                "route_provider": planned.provider,
+                "route_distance_km": round(planned.distance_km, 3),
+                "route_duration_seconds": round(planned.duration_seconds, 1),
+                "live_traffic": False,
             },
             occurred_at=now,
             received_at=now,

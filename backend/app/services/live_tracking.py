@@ -38,10 +38,11 @@ from app.models.tables import (
 from app.services.hubs import HubConflictError, HubNotFoundError, get_hub
 from app.services.ingestion import ingest_event, list_shipments_dashboard
 from app.services.routing import (
-    OsrmRouter,
     PlannedRoute,
     haversine_km as distance_km,
+    plan_route,
     project_route_progress,
+    save_route_plan,
     straight_route,
 )
 from app.ws.manager import ConnectionManager
@@ -60,25 +61,7 @@ async def _route_metrics(
     destination: tuple[float, float],
     settings: Settings,
 ) -> PlannedRoute:
-    router = getattr(settings, "_papertrail_router", None)
-    if router is None:
-        router = OsrmRouter(settings)
-        object.__setattr__(settings, "_papertrail_router", router)
-    return await router.plan(origin, destination)
-
-
-async def _save_route_plan(
-    session: AsyncSession, shipment_id: str, planned: PlannedRoute
-) -> None:
-    """Flush this child only after its shipment exists (SQLite FK and Postgres)."""
-    plan = await session.get(ShipmentRoutePlan, shipment_id)
-    if plan is None:
-        plan = ShipmentRoutePlan(shipment_id=shipment_id)
-        session.add(plan)
-    plan.provider = planned.provider
-    plan.distance_km = planned.distance_km
-    plan.duration_seconds = planned.duration_seconds
-    plan.calculated_at = utc_now()
+    return await plan_route(origin, destination, settings)
 
 
 async def _route_summary(session: AsyncSession, shipment: Shipment, settings: Settings) -> PlannedRoute:
@@ -200,7 +183,7 @@ async def create_shipment(
     )
     session.add(Promise(id=f"PRM-LIVE-{uuid.uuid4().hex[:10].upper()}", order_id=order_id, due_at=due_at, status=status))
     await session.flush()
-    await _save_route_plan(session, shipment_id, planned)
+    await save_route_plan(session, shipment_id, planned)
     session.add(
         ShipmentInventoryLink(
             shipment_id=shipment_id,
@@ -272,6 +255,13 @@ async def connect_phone(
         live.device_label = body.device_label
         live.accuracy_m = body.accuracy
 
+    # Reuse a restock's road endpoint rather than its snapped pre-routing coordinate.
+    route_plan = await session.get(ShipmentRoutePlan, shipment_id)
+    if route_plan is not None and route_plan.provider == "osrm_road_estimate" and shipment.route:
+        destination = shipment.route[-1]
+        live.destination_lat = float(destination[0])
+        live.destination_lng = float(destination[1])
+
     # Plan from the phone's actual position without changing the promised time.
     planned = await _route_metrics(
         (body.lat, body.lng),
@@ -279,7 +269,7 @@ async def connect_phone(
         settings,
     )
     shipment.route = [[lat, lng] for lat, lng in planned.points]
-    await _save_route_plan(session, shipment_id, planned)
+    await save_route_plan(session, shipment_id, planned)
     session.add(
         Event(
             event_id=str(uuid.uuid4()),

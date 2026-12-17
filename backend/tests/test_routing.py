@@ -1,3 +1,6 @@
+from datetime import datetime, timedelta, timezone
+import uuid
+
 import httpx
 import pytest
 
@@ -77,7 +80,7 @@ async def test_road_route_flow_and_off_route_label(tmp_path, monkeypatch):
         async def plan(self, origin, destination):
             return planned
 
-    monkeypatch.setattr("app.services.live_tracking.OsrmRouter", lambda settings: FakeRouter())
+    monkeypatch.setattr("app.services.routing.OsrmRouter", lambda settings: FakeRouter())
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -91,6 +94,8 @@ async def test_road_route_flow_and_off_route_label(tmp_path, monkeypatch):
             assert summary["route_provider"] == "osrm_road_estimate"
             assert summary["route_distance_km"] == 30
             assert summary["route_duration_seconds"] == 3600
+            assert summary["destination_lat"] == planned.points[-1][0]
+            assert summary["destination_lng"] == planned.points[-1][1]
 
             on_route = await client.post(
                 "/api/live/SHP-101/ping",
@@ -119,7 +124,7 @@ async def test_road_route_flow_and_off_route_label(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_creation_stores_road_metadata_and_reset_removes_it(tmp_path, monkeypatch):
+async def test_creation_stores_road_metadata_and_reset_restores_fleet(tmp_path, monkeypatch):
     app = create_app(database_url=f"sqlite+aiosqlite:///{tmp_path / 'road_create.db'}", start_background_tasks=False)
     planned = PlannedRoute(points=[(12.8, 77.6), (12.9, 77.5)], distance_km=20, duration_seconds=2400, provider="osrm_road_estimate")
 
@@ -127,7 +132,7 @@ async def test_creation_stores_road_metadata_and_reset_removes_it(tmp_path, monk
         async def plan(self, origin, destination):
             return planned
 
-    monkeypatch.setattr("app.services.live_tracking.OsrmRouter", lambda settings: FakeRouter())
+    monkeypatch.setattr("app.services.routing.OsrmRouter", lambda settings: FakeRouter())
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -140,5 +145,191 @@ async def test_creation_stores_road_metadata_and_reset_removes_it(tmp_path, monk
             assert response.json()["route_provider"] == "osrm_road_estimate"
             assert response.json()["route"] == [[12.8, 77.6], [12.9, 77.5]]
             await client.post("/api/chaos/reset")
+            reset_shipments = (await client.get("/api/shipments")).json()["shipments"]
+            assert len(reset_shipments) == 15
+            assert all(s["route_provider"] == "osrm_road_estimate" for s in reset_shipments)
+            assert all(len(s["route"]) == 2 for s in reset_shipments)
+
+
+@pytest.mark.asyncio
+async def test_seed_backfill_and_restock_use_road_routes_without_moving_phones(tmp_path, monkeypatch):
+    app = create_app(database_url=f"sqlite+aiosqlite:///{tmp_path / 'fleet_roads.db'}", start_background_tasks=False)
+
+    class FakeRouter:
+        async def plan(self, origin, destination):
+            return PlannedRoute(
+                points=[origin, ((origin[0] + destination[0]) / 2 + 0.02, (origin[1] + destination[1]) / 2), destination],
+                distance_km=40.0,
+                duration_seconds=3600,
+                provider="osrm_road_estimate",
+            )
+
+    monkeypatch.setattr("app.services.routing.OsrmRouter", lambda settings: FakeRouter())
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        app.state.simulator.set_transport(transport)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            dashboard = (await client.get("/api/shipments")).json()
+            assert len(dashboard["shipments"]) == 15
+            for shipment in dashboard["shipments"]:
+                assert shipment["route_provider"] == "osrm_road_estimate"
+                assert len(shipment["route"]) == 3
+                assert shipment["route"][0] == [shipment["last_lat"], shipment["last_lng"]]
+                assert shipment["route_distance_km"] == 40
+                assert shipment["route_duration_seconds"] == 3600
+
+            phone_position = [13.02, 77.52]
+            connected = await client.post("/api/live/SHP-101/connect", json={
+                "lat": phone_position[0], "lng": phone_position[1], "accuracy": 8,
+                "device_label": "Fleet protection test",
+            })
+            assert connected.status_code == 200
+            # A second startup may backfill simulated shipments but not an owned phone.
+            from app.services.routing import upgrade_simulated_routes
             async with app.state.session_factory() as session:
-                assert (await session.execute(select(ShipmentRoutePlan))).scalars().all() == []
+                await upgrade_simulated_routes(session, app.state.settings)
+            protected = next(
+                s for s in (await client.get("/api/shipments")).json()["shipments"] if s["id"] == "SHP-101"
+            )
+            assert [protected["last_lat"], protected["last_lng"]] == phone_position
+            assert protected["telemetry_source"] == "phone"
+            assert protected["route"][0] == phone_position
+
+            await client.post("/api/live/SHP-101/release")
+            await client.post("/api/chaos/reset")
+            reset_shipments = (await client.get("/api/shipments")).json()["shipments"]
+            assert len(reset_shipments) == 15
+            assert all(s["route_provider"] == "osrm_road_estimate" for s in reset_shipments)
+            assert all(len(s["route"]) == 3 for s in reset_shipments)
+
+            await client.post("/api/chaos/delay/SHP-101")
+            inventory = (await client.get("/api/inventory")).json()
+            recommendation = next(r for r in inventory["recommendations"] if r["status"] == "pending")
+            approved = await client.post(f"/api/restocks/{recommendation['id']}/approve")
+            assert approved.status_code == 200, approved.text
+            restock = next(
+                s for s in (await client.get("/api/shipments")).json()["shipments"]
+                if s["id"] == approved.json()["shipment_id"]
+            )
+            assert restock["route_provider"] == "osrm_road_estimate"
+            assert len(restock["route"]) == 3
+            assert restock["route_distance_km"] == 40
+            assert restock["route_duration_seconds"] == 3600
+
+
+@pytest.mark.asyncio
+async def test_normal_startup_backfill_preserves_existing_shipment_and_api_availability(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROUTING_PROVIDER", "straight")
+    database = tmp_path / "fleet_restart.db"
+    first = create_app(database_url=f"sqlite+aiosqlite:///{database}", start_background_tasks=False)
+    async with first.router.lifespan_context(first):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=first), base_url="http://test") as client:
+            before = (await client.get("/api/shipments")).json()["shipments"][0]
+            assert before["route_provider"] == "straight_line_fallback"
+
+    monkeypatch.setenv("ROUTING_PROVIDER", "osrm")
+    second = create_app(
+        database_url=f"sqlite+aiosqlite:///{database}",
+        start_background_tasks=False,
+        port=8017,
+    )
+    class FakeRouter:
+        async def plan(self, origin, destination):
+            return PlannedRoute(
+                points=[origin, (origin[0] + 0.03, origin[1] - 0.02), destination],
+                distance_km=30.0,
+                duration_seconds=2400,
+                provider="osrm_road_estimate",
+            )
+
+    monkeypatch.setattr("app.services.routing.OsrmRouter", lambda settings: FakeRouter())
+    async with second.router.lifespan_context(second):
+        from app.main import _route_backfill_task
+        # Production explicitly disables its test-only immediate pass; the task is
+        # the path used on Render when upgrading an existing Supabase fleet.
+        await _route_backfill_task(second)
+        health_client = httpx.AsyncClient(transport=httpx.ASGITransport(app=second), base_url="http://test")
+        health = await health_client.get("/health")
+        await health_client.aclose()
+        assert health.status_code == 200
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=second), base_url="http://test") as client:
+            upgraded = (await client.get("/api/shipments")).json()["shipments"][0]
+            assert upgraded["route_provider"] == "osrm_road_estimate"
+            assert len(upgraded["route"]) == 3
+            assert upgraded["last_lat"] == before["last_lat"]
+            assert upgraded["last_lng"] == before["last_lng"]
+            assert upgraded["eta"] == before["eta"]
+            assert upgraded["due_at"] == before["due_at"]
+
+
+@pytest.mark.asyncio
+async def test_fleet_backfill_preserves_status_delivery_and_explicit_fallback(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROUTING_PROVIDER", "straight")
+    app = create_app(database_url=f"sqlite+aiosqlite:///{tmp_path / 'fleet_fallback.db'}", start_background_tasks=False)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        app.state.simulator.set_transport(transport)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            before = {s["id"]: s for s in (await client.get("/api/shipments")).json()["shipments"]}
+            assert all(s["route_provider"] == "straight_line_fallback" for s in before.values())
+            assert all(len(s["route"]) == 2 for s in before.values())
+
+            await client.post("/api/chaos/silence/SHP-101")
+            async with app.state.session_factory() as session:
+                from app.services.ingestion import check_silent_shipments
+                await check_silent_shipments(
+                    session, threshold_seconds=15, settings=app.state.settings,
+                    now=datetime.now(timezone.utc) + timedelta(seconds=20),
+                )
+            await app.state.simulator.step_once(client)
+            still_silent = next(s for s in (await client.get("/api/shipments")).json()["shipments"] if s["id"] == "SHP-101")
+            assert still_silent["status"] == "silent"
+            await client.post("/api/chaos/resume/SHP-101")
+
+            # Model a real idle timeout separately from deliberate Chaos silence.
+            async with app.state.session_factory() as session:
+                from app.models.tables import Shipment
+                idle = await session.get(Shipment, "SHP-101")
+                assert idle is not None
+                idle.last_event_at = datetime.now(timezone.utc) - timedelta(minutes=2)
+                await session.commit()
+            async with app.state.session_factory() as session:
+                from app.services.ingestion import check_silent_shipments
+                assert await check_silent_shipments(
+                    session, threshold_seconds=15, settings=app.state.settings,
+                    now=datetime.now(timezone.utc) + timedelta(seconds=5),
+                ) == ["SHP-101"]
+            await client.post("/api/chaos/delay/SHP-102")
+            before_upgrade = {s["id"]: s for s in (await client.get("/api/shipments")).json()["shipments"]}
+            from app.services.routing import upgrade_simulated_routes
+            async with app.state.session_factory() as session:
+                await upgrade_simulated_routes(session, app.state.settings)
+            after = {s["id"]: s for s in (await client.get("/api/shipments")).json()["shipments"]}
+            assert after["SHP-101"]["status"] == "silent"
+            assert after["SHP-102"]["status"] == "at_risk"
+            for sid in before_upgrade:
+                assert after[sid]["eta"] == before_upgrade[sid]["eta"]
+                assert after[sid]["due_at"] == before_upgrade[sid]["due_at"]
+
+            await app.state.simulator.step_once(client)
+            resumed = next(s for s in (await client.get("/api/shipments")).json()["shipments"] if s["id"] == "SHP-101")
+            assert resumed["status"] == "on_time"
+            assert resumed["route_provider"] == "straight_line_fallback"
+
+            delivered_at = datetime.now(timezone.utc) + timedelta(seconds=30)
+            await client.post("/api/events", json={
+                "event_id": str(uuid.uuid4()), "shipment_id": "SHP-103", "type": "delivered",
+                "payload": {"lat": 12.9756, "lng": 77.6066, "eta": delivered_at.isoformat()},
+                "occurred_at": delivered_at.isoformat(),
+            })
+            async with app.state.session_factory() as session:
+                await upgrade_simulated_routes(session, app.state.settings)
+                from app.models.tables import Shipment
+                delivered = await session.get(Shipment, "SHP-103")
+                assert delivered is not None and delivered.route == after["SHP-103"]["route"]
+
+            # Idle silence is not a permanent simulator stop: the next tick resumes it.
+            await app.state.simulator.step_once(client)
+            resumed = next(s for s in (await client.get("/api/shipments")).json()["shipments"] if s["id"] == "SHP-101")
+            assert resumed["status"] == "on_time"
+            assert resumed["route_provider"] == "straight_line_fallback"

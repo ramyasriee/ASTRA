@@ -13,7 +13,11 @@ from typing import Any
 
 import httpx
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.config import Settings
+from app.models.tables import LiveTracking, Shipment, ShipmentRoutePlan, utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +60,80 @@ def straight_route(origin: Point, destination: Point, speed_kmh: float) -> Plann
         duration_seconds=distance_km / max(1.0, speed_kmh) * 3600.0,
         provider="straight_line_fallback",
     )
+
+
+def route_router(settings: Settings) -> "OsrmRouter":
+    """Share the one-hour geometry cache across every route-planning workflow."""
+    router = getattr(settings, "_papertrail_router", None)
+    if router is None:
+        router = OsrmRouter(settings)
+        object.__setattr__(settings, "_papertrail_router", router)
+    return router
+
+
+async def plan_route(origin: Point, destination: Point, settings: Settings) -> PlannedRoute:
+    return await route_router(settings).plan(origin, destination)
+
+
+async def save_route_plan(
+    session: AsyncSession, shipment_id: str, planned: PlannedRoute
+) -> None:
+    """Flush this child only after its shipment exists (SQLite FK and Postgres)."""
+    plan = await session.get(ShipmentRoutePlan, shipment_id)
+    if plan is None:
+        plan = ShipmentRoutePlan(shipment_id=shipment_id)
+        session.add(plan)
+    plan.provider = planned.provider
+    plan.distance_km = planned.distance_km
+    plan.duration_seconds = planned.duration_seconds
+    plan.calculated_at = utc_now()
+
+
+async def upgrade_simulated_routes(session: AsyncSession, settings: Settings) -> int:
+    """Backfill unplanned simulated routes without touching phones/deliveries."""
+    shipments = (
+        await session.execute(
+            select(Shipment)
+            .outerjoin(LiveTracking, LiveTracking.shipment_id == Shipment.id)
+            .where(Shipment.status != "delivered", LiveTracking.shipment_id.is_(None))
+            .order_by(Shipment.id)
+        )
+    ).scalars().all()
+    candidates: list[tuple[str, Point, Point]] = []
+    for shipment in shipments:
+        if len(shipment.route) < 2:
+            continue
+        origin = (float(shipment.route[0][0]), float(shipment.route[0][1]))
+        destination = (float(shipment.route[-1][0]), float(shipment.route[-1][1]))
+        candidates.append((shipment.id, origin, destination))
+
+    # Never hold the simulator lock while waiting on the public routing service.
+    planned_routes = [
+        (shipment_id, await plan_route(origin, destination, settings))
+        for shipment_id, origin, destination in candidates
+    ]
+    await session.commit()
+    upgraded = 0
+    for shipment_id, planned in planned_routes:
+        # Recheck ownership/delivery before writing. Only route geometry and its
+        # provenance change: GPS, status, promises, ETAs, and inventory stay intact.
+        shipment = await session.get(Shipment, shipment_id)
+        live = await session.get(LiveTracking, shipment_id)
+        if shipment is None or shipment.status == "delivered" or live is not None:
+            continue
+        origin = (float(shipment.route[0][0]), float(shipment.route[0][1]))
+        destination = (float(shipment.route[-1][0]), float(shipment.route[-1][1]))
+        shipment.route = (
+            [[lat, lng] for lat, lng in planned.points]
+            if planned.provider == "osrm_road_estimate"
+            else [list(origin), list(destination)]
+        )
+        await save_route_plan(session, shipment.id, planned)
+        upgraded += 1
+    if upgraded:
+        await session.commit()
+        logger.info("Upgraded %d simulated shipment route(s)", upgraded)
+    return upgraded
 
 
 class OsrmRouter:

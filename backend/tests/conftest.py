@@ -13,6 +13,6 @@ def disable_external_road_routing(request, monkeypatch):
 
     def offline_init(self, settings, transport=None):
         original_init(self, settings, transport)
-        self.settings.routing_provider = "straight"
+        settings.routing_provider = "straight"
 
     monkeypatch.setattr(OsrmRouter, "__init__", offline_init)

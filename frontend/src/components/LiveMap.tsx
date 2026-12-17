@@ -137,15 +137,28 @@ export function LiveMap({
       })
       const routePaint: maplibregl.LineLayerSpecification['paint'] = {
         'line-color': ['get', 'color'],
-        'line-width': ['case', ['boolean', ['get', 'selected'], false], 3.5, 1.5],
-        'line-opacity': ['case', ['boolean', ['get', 'selected'], false], 0.95, 0.4],
+        'line-width': ['case', ['boolean', ['get', 'selected'], false], 5, 2.5],
+        'line-opacity': ['case', ['boolean', ['get', 'selected'], false], 1, 0.75],
       }
       // line-dasharray does not support data-driven expressions in MapLibre.
+      map.addLayer({
+        id: 'routes-road-casing',
+        type: 'line',
+        source: 'routes',
+        filter: ['==', ['get', 'roadRoute'], true],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#F6F1E7',
+          'line-width': ['case', ['boolean', ['get', 'selected'], false], 9, 5],
+          'line-opacity': 0.5,
+        },
+      })
       map.addLayer({
         id: 'routes-road-line',
         type: 'line',
         source: 'routes',
         filter: ['==', ['get', 'roadRoute'], true],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: routePaint,
       })
       map.addLayer({
@@ -328,6 +341,10 @@ export function LiveMap({
       >
         <LocateFixed className="h-3.5 w-3.5" /> Reset View
       </button>
+      <div className="pointer-events-none absolute right-3 top-3 flex gap-3 rounded border border-[#5C5248] bg-[#1E1B18]/90 px-2.5 py-1.5 font-mono text-[10px] font-bold text-[#F6F1E7] shadow">
+        <span className="flex items-center gap-1.5"><span className="h-0.5 w-5 bg-[#F6F1E7]" /> OSRM road estimate</span>
+        <span className="flex items-center gap-1.5"><span className="w-5 border-t-2 border-dashed border-[#D4BC8B]" /> Straight-line fallback</span>
+      </div>
       <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-2 rounded bg-[#1E1B18]/85 px-2.5 py-1.5 text-[11px] font-medium text-[#F6F1E7] backdrop-blur-sm">
         {(Object.entries(STATUS_META) as [keyof typeof STATUS_META, (typeof STATUS_META)[keyof typeof STATUS_META]][]).map(
           ([key, meta]) => (

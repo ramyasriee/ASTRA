@@ -52,7 +52,7 @@ describe('LiveMap route layers', () => {
     await waitFor(() => {
       expect(screen.getByLabelText('Shipment SHP-ROAD')).toBeInTheDocument()
       expect(screen.getByLabelText('Shipment SHP-FALLBACK')).toBeInTheDocument()
-      expect(addLayer).toHaveBeenCalledTimes(2)
+      expect(addLayer).toHaveBeenCalledTimes(3)
       expect(setData).toHaveBeenCalled()
     })
 

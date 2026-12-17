@@ -12,11 +12,28 @@ from app.db import Base, make_engine, make_session_factory
 from app.models.tables import AgentRun
 from app.services.ingestion import build_state_sync_message, check_silent_shipments
 from app.services.restock_agent import run_restock_agent
+from app.services.routing import upgrade_simulated_routes
 from app.services.seed import seed_if_empty
 from app.simulator.runner import SimulatorRunner
 from app.ws.manager import ConnectionManager
 
 logger = logging.getLogger(__name__)
+
+
+async def _route_backfill_task(app: FastAPI) -> None:
+    """Upgrade persisted demo geometry without delaying Render's health check."""
+    try:
+        async with app.state.session_factory() as session:
+            upgraded = await upgrade_simulated_routes(session, app.state.settings)
+        if upgraded and app.state.ws_manager.active_count > 0:
+            async with app.state.session_factory() as session:
+                message = await build_state_sync_message(session, app.state.settings)
+            await app.state.ws_manager.broadcast_json(message)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        # Keep existing labeled fallback geometry and preserve API availability.
+        logger.warning("Simulated route backfill error: %s", exc)
 
 
 async def _silence_loop(app: FastAPI) -> None:
@@ -83,8 +100,14 @@ def create_app(
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
 
+        tasks: list[asyncio.Task[None]] = []
+        if start_background_tasks is not False:
+            tasks.append(asyncio.create_task(_route_backfill_task(app)))
         async with session_factory() as session:
-            await seed_if_empty(session)
+            await seed_if_empty(session, settings)
+            if start_background_tasks is False:
+                # Deterministic integration-test boot; production backfills in the task above.
+                await upgrade_simulated_routes(session, settings)
             run_count = (await session.execute(select(func.count()).select_from(AgentRun))).scalar_one()
             if run_count == 0:
                 await run_restock_agent(
@@ -95,7 +118,6 @@ def create_app(
                     ws_manager=None,
                 )
 
-        tasks: list[asyncio.Task[None]] = []
         if run_silence:
             tasks.append(asyncio.create_task(_silence_loop(app)))
         if run_simulator:

@@ -229,7 +229,9 @@ class SimulatorRunner:
 
         pending_events: list[dict[str, Any]] = []
         for idx, shipment in enumerate(shipments):
-            if shipment.id in live_ids or shipment.id in self._silenced or shipment.status == "silent":
+            # Explicit Chaos silence persists until Resume. A timer-marked idle
+            # shipment resumes on the next synthetic tick; phone GPS stays excluded.
+            if shipment.id in live_ids or shipment.id in self._silenced:
                 continue
 
             is_replenishment = shipment.id in self._replenishment_ids or shipment.id.startswith("SHP-2")

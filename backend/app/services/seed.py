@@ -25,6 +25,8 @@ from app.models.tables import (
     SupplierStatus,
     utc_now,
 )
+from app.config import Settings, get_settings
+from app.services.routing import plan_route, save_route_plan
 
 SUPPLIERS = [
     {"id": "SUP-01", "name": "Peenya Paper & Pulp Hub", "location": "Peenya, Bengaluru"},
@@ -513,8 +515,9 @@ async def _populate_cp2_seed_rows(session: AsyncSession, now=None, existing_hubs
         )
 
 
-async def _populate_seed_rows(session: AsyncSession, existing_hubs=None, existing_suppliers=None, existing_skus=None) -> None:
+async def _populate_seed_rows(session: AsyncSession, existing_hubs=None, existing_suppliers=None, existing_skus=None, settings: Settings | None = None) -> None:
     now = utc_now()
+    resolved_settings = settings or get_settings()
 
     for sup in SUPPLIERS:
         if existing_suppliers is None:
@@ -532,6 +535,14 @@ async def _populate_seed_rows(session: AsyncSession, existing_hubs=None, existin
         due_at = now + timedelta(minutes=item["due_offset_min"])
         eta = now + timedelta(minutes=item["eta_offset_min"])
         route = item["route"]
+        origin = (float(route[0][0]), float(route[0][1]))
+        destination = (float(route[-1][0]), float(route[-1][1]))
+        planned = await plan_route(origin, destination, resolved_settings)
+        route = (
+            [[lat, lng] for lat, lng in planned.points]
+            if planned.provider == "osrm_road_estimate"
+            else [list(origin), list(destination)]
+        )
         start_lat, start_lng = route[0]
 
         session.add(
@@ -566,12 +577,22 @@ async def _populate_seed_rows(session: AsyncSession, existing_hubs=None, existin
                 last_event_at=now,
             )
         )
+        await session.flush()
+        await save_route_plan(session, item["id"], planned)
         session.add(
             Event(
                 event_id=str(uuid.uuid4()),
                 shipment_id=item["id"],
                 type="dispatched",
-                payload={"lat": start_lat, "lng": start_lng, "eta": eta.isoformat()},
+                payload={
+                    "lat": start_lat,
+                    "lng": start_lng,
+                    "eta": eta.isoformat(),
+                    "route_provider": planned.provider,
+                    "route_distance_km": round(planned.distance_km, 3),
+                    "route_duration_seconds": round(planned.duration_seconds, 1),
+                    "live_traffic": False,
+                },
                 occurred_at=now,
                 received_at=now,
             )
@@ -582,10 +603,10 @@ async def _populate_seed_rows(session: AsyncSession, existing_hubs=None, existin
     await session.commit()
 
 
-async def seed_if_empty(session: AsyncSession) -> bool:
+async def seed_if_empty(session: AsyncSession, settings: Settings | None = None) -> bool:
     shipment_count = (await session.execute(select(func.count()).select_from(Shipment))).scalar_one()
     if shipment_count == 0:
-        await _populate_seed_rows(session)
+        await _populate_seed_rows(session, settings=settings)
         return True
 
     hub_count = (await session.execute(select(func.count()).select_from(Hub))).scalar_one()
@@ -596,7 +617,7 @@ async def seed_if_empty(session: AsyncSession) -> bool:
     return False
 
 
-async def reset_demo_data(session: AsyncSession) -> None:
+async def reset_demo_data(session: AsyncSession, settings: Settings | None = None) -> None:
     """Reset operational demo data without destroying custom hub configuration.
 
     Custom hubs and their demand history survive. Seed hubs are restored in place;
@@ -652,6 +673,7 @@ async def reset_demo_data(session: AsyncSession) -> None:
         existing_hubs=list(seeded_hubs),
         existing_suppliers=list(seeded_suppliers),
         existing_skus=list(seeded_skus),
+        settings=settings,
     )
     await session.commit()
 
@@ -662,14 +684,13 @@ async def reset_demo_and_broadcast(
     ws_manager: object,
     settings: object | None = None,
 ) -> int:
-    from app.config import get_settings
     from app.services.ingestion import build_state_sync_message
     from app.services.restock_agent import run_restock_agent
 
     resolved_settings = settings or get_settings()
     async with simulator.lock:  # type: ignore[attr-defined]
         simulator.reset()  # type: ignore[attr-defined]
-        await reset_demo_data(session)
+        await reset_demo_data(session, settings=resolved_settings)
         await run_restock_agent(
             session=session,
             trigger="demo_reset",
