@@ -30,7 +30,7 @@ export function HeaderKPI({ kpis, simulated, connectionState, lastUpdatedAt }: H
             )}
           </div>
           <p className="text-xs text-[#5C5248]">
-            Dunder Mifflin Supply Chain — Tracking delivery promises, not just trucks
+            Dunder Mifflin Supply Chain (Bengaluru &amp; Karnataka) — Tracking delivery promises, not just trucks
           </p>
         </div>
       </div>

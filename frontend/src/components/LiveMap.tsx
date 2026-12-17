@@ -82,8 +82,8 @@ export function LiveMap({ shipments, selectedId, onSelect }: LiveMapProps) {
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: initialStyle,
-      center: [-75.8, 41.4],
-      zoom: 6.2,
+      center: [77.45, 12.97],
+      zoom: 8.6,
     })
 
     let fellBackToRaster = false

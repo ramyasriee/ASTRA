@@ -38,7 +38,7 @@ flowchart LR
 │   │   ├── models/tables.py     # SQLAlchemy ORM (SQLite + Postgres JSONB portable)
 │   │   ├── models/schemas.py    # Pydantic request/response contracts
 │   │   ├── services/ingestion.py# Idempotent ingestion, projection, silence timer
-│   │   ├── services/seed.py     # 15 Dunder Mifflin Northeast US routes + reset
+│   │   ├── services/seed.py     # 15 Dunder Mifflin Bengaluru/Karnataka routes + reset
 │   │   ├── simulator/runner.py  # In-process async simulator via POST /api/events
 │   │   ├── ws/manager.py        # Native WebSocket connection & broadcast manager
 │   │   ├── config.py            # Env-driven Pydantic settings
@@ -121,14 +121,14 @@ npm run build
 
 ## Demo Walkthrough (CP1 Acceptance Checks)
 
-1. **Live Truck Movement**: Open `http://localhost:5173`. All 15 trucks move across the dark Northeast US MapLibre map without refreshing; header `Promises on Track %` reflects real state.
+1. **Live Truck Movement**: Open `http://localhost:5173`. All 15 trucks move across the dark Bengaluru & Karnataka MapLibre map without refreshing; header `Promises on Track %` reflects real state.
 2. **Silence Detection**: Select a shipment in **Chaos Controls** and click **Silence Truck**. Within `15s` (`SILENCE_THRESHOLD_SECONDS`), the truck turns amber on the map, gets a red `SILENT` stamp, and logs `silence_detected` in its detail drawer timeline.
 3. **Delay -> At Risk**: Click **Delay Truck**. An `eta_delayed` event is posted via `POST /api/events`, pushing `eta > due_at`. The card immediately gets a red `AT RISK` stamp and `Promises on Track %` drops.
 4. **Duplicate Event Idempotency**: Click **Send Duplicate Event**. The feedback banner shows `{"status":"duplicate","applied":false}` and the drawer timeline stays unchanged.
 5. **Out-of-Order Protection**: Post an older `occurred_at` event to `POST /api/events`:
    ```bash
    curl -X POST http://localhost:8000/api/events -H "Content-Type: application/json" \
-     -d '{"event_id":"00000000-0000-0000-0000-000000000099","shipment_id":"SHP-101","type":"gps_ping","payload":{"lat":41.4,"lng":-75.6,"eta":"2099-01-01T00:00:00Z"},"occurred_at":"2020-01-01T00:00:00Z"}'
+     -d '{"event_id":"00000000-0000-0000-0000-000000000099","shipment_id":"SHP-101","type":"gps_ping","payload":{"lat":12.9716,"lng":77.5946,"eta":"2099-01-01T00:00:00Z"},"occurred_at":"2020-01-01T00:00:00Z"}'
    ```
    It returns `out_of_order_ignored`, appears in the audit timeline, and does **not** regress the truck's current position or status.
 6. **Backend Restart Recovery**: Stop `uvicorn`, wait 2 seconds, and restart it. The UI shows `Reconnecting...`, then automatically switches back to `WS Live` and refetches full state without a browser reload.
