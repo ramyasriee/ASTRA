@@ -210,6 +210,12 @@ button:not(:disabled):active { box-shadow: 0 1px 3px rgba(49, 77, 107, 0.08); }
 .inventory-list-row { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; width: 100%; padding: 16px 18px; text-align: left; background: #fff; border: 0; border-bottom: 1px solid var(--line); cursor: pointer; }
 .inventory-list-row:hover { background: var(--surface-soft); }
 .inventory-list-row[aria-pressed="true"] { background: var(--blue-soft); }
+.supplier-scorecard-grid { border-top: 1px solid var(--line); }
+.supplier-scorecard-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 17px 20px; border-bottom: 1px solid var(--line); }
+.supplier-scorecard-row:last-child { border-bottom: 0; }
+@media (min-width: 700px) {
+  .supplier-scorecard-row { grid-template-columns: minmax(190px, 1.4fr) minmax(115px, 0.6fr) auto; align-items: center; }
+}
 .stock-meter { height: 6px; overflow: hidden; background: #e7eef4; border-radius: 999px; }
 .stock-meter > span { display: block; height: 100%; border-radius: inherit; }
 

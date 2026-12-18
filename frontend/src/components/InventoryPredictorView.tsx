@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { Boxes, CheckCircle2, Factory, Package, TriangleAlert } from 'lucide-react'
+import { Boxes, CheckCircle2, Package, TriangleAlert } from 'lucide-react'
+import { SupplierScorecards } from './SupplierScorecards'
 import { ForecastChart } from './ForecastChart'
 import { RestockAgentPanel } from './RestockAgentPanel'
 import { readableRisk, riskLabel } from '../lib/displayText'
@@ -19,6 +20,7 @@ interface InventoryPredictorViewProps {
   onToggleAutopilot: (enabled: boolean, maxCost: number) => void
   onDemandSurge: (hubId: string, skuId: string) => void
   onSupplierOutage: (supplierId: string) => void
+  deliveryHistoryKey?: string
   onAskAgent: (question: string) => Promise<AskAgentResponse | null>
   onOpenShipment: (shipmentId: string) => void
 }
@@ -29,7 +31,7 @@ export function riskBadge(tier: RiskTier): { label: string; cls: string } {
   return { label: 'Healthy', cls: 'status-on_time' }
 }
 
-export function InventoryPredictorView({ inventory, selectedItemId, onSelectItem, hubFilter, onHubFilterChange, busy, onRunAgent, onApproveRestock, onDismissRestock, onToggleAutopilot, onDemandSurge, onSupplierOutage, onAskAgent, onOpenShipment }: InventoryPredictorViewProps) {
+export function InventoryPredictorView({ inventory, selectedItemId, onSelectItem, hubFilter, onHubFilterChange, busy, onRunAgent, onApproveRestock, onDismissRestock, onToggleAutopilot, onDemandSurge, onSupplierOutage, deliveryHistoryKey = '', onAskAgent, onOpenShipment }: InventoryPredictorViewProps) {
   const [riskFilter, setRiskFilter] = useState<'all' | 'at_risk' | 'healthy'>('all')
   const filteredItems = useMemo(() => inventory?.items.filter((item) => {
     if (hubFilter !== 'all' && item.hub_id !== hubFilter) return false
@@ -40,6 +42,7 @@ export function InventoryPredictorView({ inventory, selectedItemId, onSelectItem
   const activeItem = inventory?.items.find((item) => item.id === selectedItemId) ?? filteredItems[0] ?? inventory?.items[0] ?? null
   if (!inventory) return <div className="flex flex-1 items-center justify-center p-12 text-sm text-[var(--muted)]">Loading stock levels and forecasts…</div>
   const atRiskCount = inventory.kpis.watch_count + inventory.kpis.critical_count + inventory.kpis.stocked_out_count
+  const supplierHealthKey = inventory.suppliers.map((supplier) => `${supplier.supplier_id}:${supplier.outage_active}:${supplier.active_shipments}:${supplier.delayed_shipments}`).join(',')
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto">
@@ -53,10 +56,7 @@ export function InventoryPredictorView({ inventory, selectedItemId, onSelectItem
       </div>
       <div className="inventory-grid">
         <div className="flex min-w-0 flex-col gap-4">
-          <section className="surface-card p-5" aria-labelledby="supplier-title">
-            <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 id="supplier-title" className="section-title">Suppliers</h2><p className="section-description">Current reliability and demonstration availability.</p></div><Factory className="h-5 w-5 text-[var(--muted)]" /></div>
-            <div className="mt-4 flex flex-wrap gap-2">{inventory.suppliers.map((supplier) => <button key={supplier.supplier_id} type="button" disabled={busy} onClick={() => onSupplierOutage(supplier.supplier_id)} className={`secondary-button justify-start text-left ${supplier.outage_active ? 'border-[#f0d4d7] bg-[var(--red-soft)] text-[var(--red)]' : ''}`} title="Toggle this supplier’s availability for the demo"><span className={`h-2 w-2 rounded-full ${supplier.outage_active ? 'bg-[var(--red)]' : 'bg-[var(--green)]'}`} /><span>{supplier.name}</span><span className="text-xs font-normal text-[var(--muted)]">{supplier.outage_active ? 'Unavailable in demo · restore' : `${Math.round(supplier.effective_reliability * 100)}% reliable`}</span></button>)}</div>
-          </section>
+          <SupplierScorecards suppliers={inventory.suppliers} busy={busy} onSupplierOutage={onSupplierOutage} refreshKey={`${inventory.agent_runs[0]?.created_at ?? ''}|${deliveryHistoryKey}|${supplierHealthKey}`} />
           <ForecastChart item={activeItem} />
           <section className="surface-card overflow-hidden" aria-labelledby="stock-title">
             <div className="border-b border-[var(--line)] p-5">

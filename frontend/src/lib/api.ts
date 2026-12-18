@@ -10,6 +10,7 @@ import type {
   ShipmentCreateRequest,
   ShipmentDetailResponse,
   ShipmentSummary,
+  SupplierScorecardListResponse,
 } from './types'
 
 export function resolveApiBaseUrl(explicitApiUrl?: string): string {
@@ -133,6 +134,10 @@ export function updateSimulatorSpeed(speed: number): Promise<{ speed: number }> 
     method: 'POST',
     body: JSON.stringify({ speed }),
   })
+}
+
+export function fetchSupplierScorecards(): Promise<SupplierScorecardListResponse> {
+  return requestJson<SupplierScorecardListResponse>('/api/suppliers/scorecards')
 }
 
 export function fetchInventoryDashboard(): Promise<InventoryDashboardResponse> {

@@ -16,7 +16,7 @@ venv/
 *.sqlite3
 
 # Node / Frontend
-node_modules/
+node_modules
 dist/
 dist-ssr/
 *.local

@@ -5,6 +5,7 @@
 Built for **EXCEPTIONS 2026 — Path 4: The Dunder Mifflin Supply Chain Disaster** (**Bengaluru & Karnataka, India**):
 - **Checkpoint 1:** Real-Time Shipment Visibility (append-only event log, live WebSocket streaming, silence detection, Chaos Controls).
 - **Checkpoint 2:** The Inventory Predictor (*Predict inventory shortages and recommend restocking* — closed-loop hub inventory, Holt demand forecasting, risk-weighted inbound telemetry, and a Hybrid Autonomous Restock Agent).
+- **Checkpoint 3:** Evidence-based supplier scorecards, separating completed-delivery history from current dispatch risk.
 
 ---
 
@@ -19,6 +20,7 @@ Paper shipments go dark, suppliers stall, and customer demand surges. PaperTrail
 - **OSRM road routes with explicit fallback:** Seeded/reset shipments, restock dispatches, new shipments, and phone connections request road geometry and estimated driving duration once, cached for an hour. An additive startup backfill upgrades existing simulated, undelivered routes without a demo reset or changing phone coordinates, promises, or inventory. Live GPS projects onto its planned geometry offline to calculate remaining road distance. Off-route phones and routing failures are explicitly labeled as straight-line estimates; there is no live traffic feed.
 - **Data Science Shortage Predictor (`NumPy`):** Holt double exponential smoothing + variance-based dynamic safety stock ($z \cdot \sigma \cdot \sqrt{L}$) blended with risk-weighted CP1 inbound ETAs (`on_time=1.0`, `at_risk=0.65`, `silent=0.25 + 12h penalty`) producing `P50`/`P90` depletion curves, runway hours, and `stockout_probability`.
 - **Hybrid Autonomous Restock Agent (`Observe → Predict → Optimize → Act`):** Evaluates supplier reorders (`SUP-01`–`SUP-05`, penalized by delays/outages) vs. surplus peer-hub transfers, logs structured tool-use traces, supports **Approve & Dispatch** (spawning live `SHP-2xx` trucks onto the map) plus an **Autopilot** guardrail toggle, and optionally enriches rationales / **"Ask Ops Agent"** briefings via `GEMINI_API_KEY` or `OPENAI_API_KEY` with zero-key deterministic fallback.
+- **Transparent supplier scorecards:** Completed supplier deliveries are compared with their promised times to produce an observed demo score (80% on-time rate + 20% deliveries without a recorded delay incident). Scorecards include lateness, lead time, delay/silence evidence, and phone/simulated/unrecorded telemetry labels; hub transfers are excluded. Historical scores remain separate from the live dispatch-reliability heuristic, and suppliers with no completed deliveries do not receive a fabricated score.
 - **Two-Mode Control Room UI:** Cream paper + manila-folder UI pairing **Dispatch & Map** (MapLibre GL with truck & hub health pins, Chaos Controls) with **Inventory & Agent** (Hub × SKU risk matrix, SVG `P50`/`P90` forecast chart, Restock Queue, Agent traces, and Ask Ops Agent).
 - **Real phone GPS + transparent demo data:** Create a shipment in the control room, open its `/driver/{shipment_id}` link on a phone, and stream actual browser GPS. Phone-owned shipments are excluded from simulated GPS and labeled `LIVE GPS`; unassigned trucks remain labeled `DEMO SIM`.
 
@@ -64,6 +66,7 @@ flowchart LR
 │   │   ├── services/hubs.py        # Safe custom hub lifecycle & history guards
 │   │   ├── services/predictor.py    # NumPy Holt demand forecasting & P50/P90 curves
 │   │   ├── services/restock_agent.py# Observe->Predict->Optimize->Act & live dispatch
+│   │   ├── services/supplier_scorecard.py # Read-only supplier delivery evidence & scores
 │   │   ├── services/llm_advisor.py  # Optional Gemini/OpenAI advisor with deterministic fallback
 │   │   ├── services/seed.py         # 15 Bengaluru routes, 5 hubs, 6 SKUs, 30d history + reset
 │   │   ├── simulator/runner.py      # Staggered truck telemetry + accelerated inventory burn
@@ -77,7 +80,8 @@ flowchart LR
 │   │   ├── test_cp2_inventory_predictor.py
 │   │   ├── test_live_tracking.py    # Real phone, creation, ETA, release & reset
 │   │   ├── test_routing.py          # Mocked OSRM, fallback & route projection
-│   │   └── test_hubs.py             # Lifecycle, cold start, reset & delete guards
+│   │   ├── test_hubs.py             # Lifecycle, cold start, reset & delete guards
+│   │   └── test_supplier_scorecard.py # Supplier evidence, scores & transfer exclusion
 │   ├── pytest.ini
 │   └── requirements.txt
 ├── frontend/
@@ -86,7 +90,7 @@ flowchart LR
 │   │   ├── components/              # HeaderKPI, LiveMap, ShipmentList, ShipmentDrawer, ChaosPanel,
 │   │   │                            # InventoryPredictorView, ForecastChart, RestockAgentPanel
 │   │   ├── hooks/                   # useLiveShipments (WS state_sync + shipment_updated + inventory_updated)
-│   │   ├── lib/                     # API/WS URL derivation, types, status metadata, UTC formatters
+│   │   ├── lib/                     # API/WS URL derivation, types, status metadata, IST formatters
 │   │   ├── pages/                   # DashboardPage + DriverPage (real phone GPS)
 │   │   ├── test/setup.ts
 │   │   └── App.tsx
@@ -235,6 +239,8 @@ For local phone testing, run the backend with `--host 0.0.0.0`, set `VITE_API_UR
 - `POST /api/live/{id}/release` — Release phone ownership and allow simulator recovery
 - `GET /api/shipments/{id}` — Shipment details + chronological append-only `events` timeline
 - `GET /api/inventory` — Full CP2 dashboard snapshot (hubs with active/custom lifecycle, SKUs, suppliers, inventory items with forecasts, restock recommendations, `AgentRun` traces, autopilot policy)
+- `GET /api/suppliers/scorecards` — Completed-delivery evidence and observed demo scores for all suppliers; current dispatch reliability is separate
+- `GET /api/suppliers/{supplier_id}/scorecard` — One supplier's scorecard, recent delivery evidence, and telemetry provenance (`404` unknown supplier)
 - `POST /api/hubs` — Create a custom hub with an initial inventory lane (`201`, `409` duplicate/invalid configuration)
 - `PATCH /api/hubs/{id}` — Edit name/region/coordinates or activate/deactivate a hub; deactivation pauses its operational forecasts and closes pending recommendations
 - `DELETE /api/hubs/{id}?cascade=true` — Permanently delete an unused, inactive custom hub after explicit confirmation (`409` for seeded/referenced hubs or missing confirmation)

@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { InventoryPredictorView } from '../components/InventoryPredictorView'
 import type { InventoryDashboardResponse } from '../lib/types'
 
@@ -177,6 +177,9 @@ const SAMPLE_INVENTORY: InventoryDashboardResponse = {
 }
 
 describe('InventoryPredictorView', () => {
+  beforeEach(() => vi.stubGlobal('fetch', vi.fn(async () => new Response('Not Found', { status: 404 }))))
+  afterEach(() => vi.unstubAllGlobals())
+
   it('renders forecast curve, risk drivers, and wires approve/surge/outage/autopilot/ask actions', async () => {
     const user = userEvent.setup()
     const onApproveRestock = vi.fn()
@@ -224,7 +227,7 @@ describe('InventoryPredictorView', () => {
     await user.click(screen.getByRole('button', { name: /Demo: increase demand/i }))
     expect(onDemandSurge).toHaveBeenCalledWith('HUB-ECITY', 'SKU-COPY-20')
 
-    await user.click(screen.getByRole('button', { name: /Peenya Paper & Pulp Hub/i }))
+    await user.click(screen.getByRole('button', { name: 'Demo: make Peenya Paper & Pulp Hub unavailable' }))
     expect(onSupplierOutage).toHaveBeenCalledWith('SUP-01')
 
     await user.click(screen.getByLabelText('Enable Autopilot'))

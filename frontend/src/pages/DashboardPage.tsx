@@ -104,6 +104,10 @@ export function DashboardPage() {
     }
   }, [shipments, chaosTargetId])
 
+  const deliveryHistoryKey = shipments
+    .filter((shipment) => shipment.status === 'delivered')
+    .map((shipment) => `${shipment.id}:${shipment.last_event_at ?? ''}`)
+    .join('|')
   const query = searchQuery.trim().toLowerCase()
   const filteredShipments = shipments.filter((shipment) => {
     if (filter === 'alerts' && !STATUS_META[shipment.status].isAlert) return false
@@ -376,7 +380,7 @@ export function DashboardPage() {
           </div>
         </div>
       </main> : <Suspense fallback={<div className="flex flex-1 items-center justify-center p-12 text-sm text-[var(--muted)]">Loading stock overview…</div>}>
-        <InventoryPredictorView inventory={inventory} selectedItemId={selectedInventoryId} onSelectItem={setSelectedInventoryId} hubFilter={hubFilter} onHubFilterChange={setHubFilter} busy={busy} onRunAgent={handleRunAgent} onApproveRestock={handleApproveRestock} onDismissRestock={handleDismissRestock} onToggleAutopilot={handleToggleAutopilot} onDemandSurge={handleDemandSurge} onSupplierOutage={handleSupplierOutage} onAskAgent={handleAskAgent} onOpenShipment={handleOpenShipmentFromAgent} />
+        <InventoryPredictorView inventory={inventory} selectedItemId={selectedInventoryId} onSelectItem={setSelectedInventoryId} hubFilter={hubFilter} onHubFilterChange={setHubFilter} busy={busy} onRunAgent={handleRunAgent} onApproveRestock={handleApproveRestock} onDismissRestock={handleDismissRestock} onToggleAutopilot={handleToggleAutopilot} onDemandSurge={handleDemandSurge} onSupplierOutage={handleSupplierOutage} deliveryHistoryKey={deliveryHistoryKey} onAskAgent={handleAskAgent} onOpenShipment={handleOpenShipmentFromAgent} />
       </Suspense>}
       </div>
 

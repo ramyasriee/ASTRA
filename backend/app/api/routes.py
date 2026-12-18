@@ -22,6 +22,8 @@ from app.models.schemas import (
     ShipmentDetailResponse,
     ShipmentSummary,
     SpeedUpdate,
+    SupplierScorecardListResponse,
+    SupplierScorecardOut,
 )
 from app.models.tables import InventoryItem, RestockRecommendation, SupplierStatus, utc_now
 from app.services.hubs import (
@@ -61,6 +63,7 @@ from app.services.restock_agent import (
     run_restock_agent,
 )
 from app.services.seed import reset_demo_and_broadcast
+from app.services.supplier_scorecard import build_supplier_scorecard, build_supplier_scorecards
 from app.simulator.runner import ShipmentAlreadyDeliveredError
 
 router = APIRouter()
@@ -114,6 +117,24 @@ async def create_operator_shipment(
         )
     except ShipmentCreationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/api/suppliers/scorecards", response_model=SupplierScorecardListResponse)
+async def get_supplier_scorecards(
+    session: AsyncSession = Depends(get_db_session),
+) -> SupplierScorecardListResponse:
+    return await build_supplier_scorecards(session)
+
+
+@router.get("/api/suppliers/{supplier_id}/scorecard", response_model=SupplierScorecardOut)
+async def get_supplier_scorecard(
+    supplier_id: str,
+    session: AsyncSession = Depends(get_db_session),
+) -> SupplierScorecardOut:
+    try:
+        return await build_supplier_scorecard(session, supplier_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Supplier not found") from exc
 
 
 @router.get("/api/shipments", response_model=DashboardResponse)
