@@ -47,7 +47,7 @@ export function useLiveShipments() {
   const shipmentsRef = useRef<ShipmentSummary[]>([])
   shipmentsRef.current = shipments
 
-  const addShipment = useCallback((shipment: ShipmentSummary) => {
+  const updateShipment = useCallback((shipment: ShipmentSummary) => {
     const currentShipments = shipmentsRef.current
     const isNew = !currentShipments.some((item) => item.id === shipment.id)
     const nextShipments = [...currentShipments.filter((item) => item.id !== shipment.id), shipment]
@@ -66,6 +66,8 @@ export function useLiveShipments() {
     }
     setLastUpdatedAt(new Date().toISOString())
   }, [])
+
+  const addShipment = updateShipment
 
   const refreshFullState = useCallback(async () => {
     try {
@@ -176,6 +178,7 @@ export function useLiveShipments() {
     shipments,
     kpis,
     addShipment,
+    updateShipment,
     inventory,
     setInventory,
     simulated,

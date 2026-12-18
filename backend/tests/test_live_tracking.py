@@ -1,7 +1,9 @@
+import asyncio
 from datetime import timedelta
 
 from sqlalchemy import select
 
+import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -115,6 +117,34 @@ async def test_operator_shipment_phone_gps_delivery_and_reset(tmp_path):
             assert len(dashboard["shipments"]) == 15
             assert not any(s["id"] == shipment_id for s in dashboard["shipments"])
             assert all(s["telemetry_source"] == "simulated" for s in dashboard["shipments"])
+
+
+@pytest.mark.asyncio
+async def test_phone_disconnect_and_gps_survive_a_busy_fleet_tick(tmp_path):
+    app = create_app(
+        database_url=f"sqlite+aiosqlite:///{tmp_path / 'live_busy_fleet.db'}",
+        start_background_tasks=False,
+    )
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            connected = await client.post(
+                "/api/live/SHP-101/connect",
+                json={"lat": 12.8452, "lng": 77.6602, "device_label": "Judge Phone"},
+            )
+            assert connected.status_code == 200, connected.text
+            await app.state.simulator.lock.acquire()
+            try:
+                moved = await asyncio.wait_for(client.post(
+                    "/api/live/SHP-101/ping",
+                    json={"lat": 12.8500, "lng": 77.6650, "accuracy": 8},
+                ), timeout=2)
+                assert moved.status_code == 200, moved.text
+                assert moved.json()["shipment"]["last_lat"] == 12.85
+                released = await asyncio.wait_for(client.post("/api/live/SHP-101/release"), timeout=2)
+                assert released.status_code == 200, released.text
+                assert released.json()["telemetry_source"] == "simulated"
+            finally:
+                app.state.simulator.lock.release()
 
 
 @pytest.mark.asyncio

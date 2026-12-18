@@ -5,7 +5,11 @@ only a telemetry producer; promises, inventory, restocking, and WebSocket update
 remain owned by the CP1/CP2 services.
 """
 
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import timedelta
+import logging
 import uuid
 
 from sqlalchemy import delete, select
@@ -58,6 +62,22 @@ class ShipmentCreationError(Exception):
     """Invalid hub, SKU, supplier, or inventory selection."""
 
 
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def phone_action_lock(request: object, shipment_id: str) -> AsyncIterator[None]:
+    """Serialize actions for one phone without blocking unrelated fleet updates."""
+    settings = request.app.state.settings  # type: ignore[attr-defined]
+    locks = getattr(settings, "_papertrail_phone_action_locks", None)
+    if locks is None:
+        locks = {}
+        object.__setattr__(settings, "_papertrail_phone_action_locks", locks)
+    lock = locks.setdefault(shipment_id, asyncio.Lock())
+    async with lock:
+        yield
+
+
 async def _route_metrics(
     origin: tuple[float, float],
     destination: tuple[float, float],
@@ -100,12 +120,23 @@ async def _summary(session: AsyncSession, shipment_id: str) -> ShipmentSummary:
     return shipment
 
 
-async def _broadcast_state(ws_manager: ConnectionManager | None, session: AsyncSession, settings: Settings) -> None:
+async def _broadcast_phone_update(
+    ws_manager: ConnectionManager | None,
+    session: AsyncSession,
+    shipment_id: str,
+) -> None:
+    """A phone action never waits for full-fleet forecasts just to acknowledge."""
     if ws_manager is None or ws_manager.active_count == 0:
         return
-    from app.services.ingestion import build_state_sync_message
-
-    await ws_manager.broadcast_json(await build_state_sync_message(session, settings))
+    dashboard = await list_shipments_dashboard(session)
+    summary = next((shipment for shipment in dashboard.shipments if shipment.id == shipment_id), None)
+    if summary is not None:
+        await ws_manager.broadcast_json({
+            "type": "shipment_updated",
+            "simulated": True,
+            "shipment": summary.model_dump(mode="json"),
+            "kpis": dashboard.kpis.model_dump(mode="json"),
+        })
 
 
 async def create_shipment(
@@ -275,6 +306,8 @@ async def connect_phone(
         live.destination_lat = float(destination[0])
         live.destination_lng = float(destination[1])
 
+    # Release database connections before the external route-planning wait.
+    await session.commit()
     # Plan from the phone's actual position without changing the promised time.
     planned = await _route_metrics(
         (body.lat, body.lng),
@@ -305,7 +338,9 @@ async def connect_phone(
         )
     )
     await session.flush()
-    return await send_phone_ping(session, shipment_id, body, settings, ws_manager=ws_manager)
+    result = await send_phone_ping(session, shipment_id, body, settings, ws_manager=ws_manager)
+    await _broadcast_phone_update(ws_manager, session, shipment_id)
+    return result
 
 
 async def send_phone_ping(
@@ -491,5 +526,5 @@ async def release_phone(
         simulator.release_shipment(shipment_id)  # type: ignore[attr-defined]
     await session.commit()
     summary = await _summary(session, shipment_id)
-    await _broadcast_state(ws_manager, session, settings)
+    await _broadcast_phone_update(ws_manager, session, shipment_id)
     return summary

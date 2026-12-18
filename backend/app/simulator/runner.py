@@ -293,13 +293,6 @@ class SimulatorRunner:
                 except Exception as exc:
                     logger.warning("Simulator event %s failed (%s): %s", event_body["shipment_id"], type(exc).__name__, exc)
 
-        async def _send(event_body: dict[str, Any]) -> None:
-            async with semaphore:
-                try:
-                    await self._post_event(client, event_body)
-                except Exception as exc:
-                    logger.warning("Simulator failed to post event for %s: %s", event_body["shipment_id"], exc)
-
         if pending_events:
             await asyncio.gather(*(_send(ev) for ev in pending_events))
 

@@ -50,6 +50,7 @@ from app.services.live_tracking import (
     create_shipment,
     deliver_phone_shipment,
     get_live_tracking,
+    phone_action_lock,
     release_phone,
     send_phone_ping,
 )
@@ -141,7 +142,7 @@ async def live_connect(
     session: AsyncSession = Depends(get_db_session),
 ) -> LiveTrackingResponse:
     try:
-        async with request.app.state.simulator.lock:
+        async with phone_action_lock(request, shipment_id):
             return await connect_phone(
                 session, shipment_id, body, request.app.state.settings, request.app.state.ws_manager
             )
@@ -158,7 +159,7 @@ async def live_ping(
     session: AsyncSession = Depends(get_db_session),
 ) -> LiveTrackingResponse:
     try:
-        async with request.app.state.simulator.lock:
+        async with phone_action_lock(request, shipment_id):
             return await send_phone_ping(
                 session,
                 shipment_id,
@@ -179,7 +180,7 @@ async def live_deliver(
     session: AsyncSession = Depends(get_db_session),
 ) -> LiveTrackingResponse:
     try:
-        async with request.app.state.simulator.lock:
+        async with phone_action_lock(request, shipment_id):
             return await deliver_phone_shipment(
                 session,
                 shipment_id,
@@ -199,7 +200,7 @@ async def live_release(
     session: AsyncSession = Depends(get_db_session),
 ) -> ShipmentSummary:
     try:
-        async with request.app.state.simulator.lock:
+        async with phone_action_lock(request, shipment_id):
             return await release_phone(
                 session,
                 shipment_id,

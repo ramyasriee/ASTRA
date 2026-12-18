@@ -62,7 +62,7 @@ export function eventDescription(event: ShipmentEvent): string {
     return eta ? `Expected arrival moved to ${formatTime(eta)}.` : 'The expected arrival time has moved later.'
   }
   if (event.type === 'gps_ping') {
-    const accuracy = number('accuracy') ?? number('gps_accuracy_m')
+    const accuracy = number('accuracy') ?? number('gps_accuracy_m') ?? number('accuracy_m')
     return accuracy != null ? `The driver’s phone shared its location, accurate to about ${Math.round(accuracy)} metres.` : 'The latest delivery location was received.'
   }
   if (event.type === 'delivered') return 'The delivery was recorded and the destination stock was updated once.'

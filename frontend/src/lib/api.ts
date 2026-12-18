@@ -44,9 +44,10 @@ export function getWsUrl(): string {
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController()
   const timeout = window.setTimeout(() => controller.abort(), 20000)
+  const onAbort = () => controller.abort()
   if (init?.signal) {
     if (init.signal.aborted) controller.abort()
-    else init.signal.addEventListener('abort', () => controller.abort(), { once: true })
+    else init.signal.addEventListener('abort', onAbort, { once: true })
   }
   let res: Response
   try {
@@ -57,11 +58,13 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     })
   } catch (error) {
     if (controller.signal.aborted) {
+      if (init?.signal?.aborted) throw new DOMException('The request was cancelled.', 'AbortError')
       throw new Error('The delivery service took too long to respond. Check whether the delivery appears in the list before trying again.')
     }
     throw error
   } finally {
     window.clearTimeout(timeout)
+    init?.signal?.removeEventListener('abort', onAbort)
   }
   if (!res.ok) {
     const text = await res.text()
@@ -83,15 +86,15 @@ export function createShipment(body: ShipmentCreateRequest): Promise<ShipmentSum
   return requestJson<ShipmentSummary>('/api/shipments', { method: 'POST', body: JSON.stringify(body) })
 }
 
-export function connectPhone(shipmentId: string, position: PhonePosition): Promise<LiveTrackingResponse> {
+export function connectPhone(shipmentId: string, position: PhonePosition, signal?: AbortSignal): Promise<LiveTrackingResponse> {
   return requestJson(`/api/live/${encodeURIComponent(shipmentId)}/connect`, {
-    method: 'POST', body: JSON.stringify(position),
+    method: 'POST', body: JSON.stringify(position), signal,
   })
 }
 
-export function sendPhonePing(shipmentId: string, position: PhonePosition): Promise<LiveTrackingResponse> {
+export function sendPhonePing(shipmentId: string, position: PhonePosition, signal?: AbortSignal): Promise<LiveTrackingResponse> {
   return requestJson(`/api/live/${encodeURIComponent(shipmentId)}/ping`, {
-    method: 'POST', body: JSON.stringify(position),
+    method: 'POST', body: JSON.stringify(position), signal,
   })
 }
 

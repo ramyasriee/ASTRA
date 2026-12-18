@@ -29,13 +29,17 @@ describe('DriverPage real phone telemetry', () => {
   const getCurrentPosition = vi.fn()
   const clearWatch = vi.fn()
   let fetchMock: ReturnType<typeof vi.fn>
+  let fixSequence = 0
 
   beforeEach(() => {
     vi.clearAllMocks()
     vi.stubGlobal('navigator', {
       geolocation: { getCurrentPosition, watchPosition, clearWatch },
     })
-    getCurrentPosition.mockImplementation((success: PositionCallback) => success(fix))
+    fixSequence = 0
+    getCurrentPosition.mockImplementation((success: PositionCallback) => success({
+      ...fix, timestamp: Date.now() + (fixSequence++) * 5000,
+    }))
     fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.endsWith('/api/shipments/SHP-301')) {
@@ -95,6 +99,65 @@ describe('DriverPage real phone telemetry', () => {
     await user.click(await screen.findByRole('button', { name: /Start delivery/i }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/Location permission is needed/i)
     expect(watchPosition).not.toHaveBeenCalled()
+  })
+
+  it('stops retrying after an operator disconnect and requires explicit reconnection', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    let disconnected = false
+    let connectCount = 0
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/api/shipments/SHP-301')) {
+        return new Response(JSON.stringify({ simulated: true, shipment, events: [] }), { status: 200 })
+      }
+      if (url.endsWith('/connect')) {
+        connectCount += 1
+        disconnected = false
+        return new Response(JSON.stringify(response({ ...shipment, telemetry_source: 'phone' })), { status: 200 })
+      }
+      if (url.endsWith('/ping')) {
+        if (disconnected) return new Response(JSON.stringify({ detail: 'Shipment SHP-301 has no connected phone' }), { status: 409 })
+        return new Response(JSON.stringify(response({ ...shipment, telemetry_source: 'phone' })), { status: 200 })
+      }
+      return new Response('Not Found', { status: 404 })
+    })
+    render(<DriverPage shipmentId="SHP-301" />)
+    await user.click(await screen.findByRole('button', { name: /Start delivery/i }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /Pause location sharing/i })).toBeEnabled())
+    expect(connectCount).toBe(1)
+    disconnected = true
+
+    await vi.advanceTimersByTimeAsync(10500)
+    await screen.findByRole('button', { name: /Reconnect my phone/i })
+    expect(screen.getByRole('alert')).toHaveTextContent(/disconnected by the delivery team/i)
+    expect(connectCount).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(connectCount).toBe(1)
+    await user.click(screen.getByRole('button', { name: /Reconnect my phone/i }))
+    await waitFor(() => expect(connectCount).toBe(2))
+    vi.useRealTimers()
+  })
+
+  it('uploads a new GPS fix instead of resending the last location', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const nextFix: GeolocationPosition = {
+      ...fix,
+      coords: { ...fix.coords, latitude: 12.901, longitude: 77.501, toJSON: () => ({}) },
+      timestamp: Date.now() + 5000,
+    }
+    render(<DriverPage shipmentId="SHP-301" />)
+    await user.click(await screen.findByRole('button', { name: /Start delivery/i }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /Pause location sharing/i })).toBeEnabled())
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(getCurrentPosition).toHaveBeenCalledTimes(2)
+    getCurrentPosition.mock.calls[1][0](nextFix)
+    await waitFor(() => expect(fetchMock.mock.calls.some((call) =>
+      String(call[0]).endsWith('/ping') && JSON.parse(String(call[1]?.body)).lat === 12.901
+    )).toBe(true))
+    vi.useRealTimers()
   })
 
   it('parses only direct driver URLs', () => {

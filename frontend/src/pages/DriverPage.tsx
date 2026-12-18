@@ -7,6 +7,11 @@ import { STATUS_META } from '../lib/statusMeta'
 import type { PhonePosition, ShipmentSummary } from '../lib/types'
 
 const PING_INTERVAL_MS = 5000
+const GPS_FIX_MAX_AGE_MS = 20000
+
+export function isDisconnectedError(error: unknown): boolean {
+  return error instanceof Error && error.message.includes('no connected phone')
+}
 
 export function driverShipmentId(pathname = window.location.pathname): string | null {
   const match = pathname.match(/^\/driver\/([^/]+)\/?$/)
@@ -27,6 +32,9 @@ export function DriverPage({ shipmentId }: { shipmentId: string }) {
   const sendingRef = useRef(false)
   const trackingRef = useRef(false)
   const connectedRef = useRef(false)
+  const locationStoppedRef = useRef(false)
+  const gpsRequestRef = useRef<AbortController | null>(null)
+  const lastFixRef = useRef<GeolocationPosition | null>(null)
   const deviceRef = useRef(deviceLabel)
   deviceRef.current = deviceLabel
 
@@ -70,34 +78,46 @@ export function DriverPage({ shipmentId }: { shipmentId: string }) {
   }), [])
 
   const stopWatching = useCallback(() => {
+    locationStoppedRef.current = true
+    gpsRequestRef.current?.abort()
+    gpsRequestRef.current = null
     if (watchId.current !== null) navigator.geolocation?.clearWatch(watchId.current)
     watchId.current = null
     trackingRef.current = false
     setTracking(false)
+    setBusy(false)
   }, [])
 
   const sendPosition = useCallback(async (fix: GeolocationPosition, connect = false) => {
-    if (sendingRef.current) return
+    if (sendingRef.current || locationStoppedRef.current) return
     sendingRef.current = true
-    const connecting = connect || !connectedRef.current
+    gpsRequestRef.current?.abort()
+    const controller = new AbortController()
+    gpsRequestRef.current = controller
     try {
-      const action = connecting ? connectPhone : sendPhonePing
-      const res = await action(shipmentId, payload(fix))
+      const action = connect ? connectPhone : sendPhonePing
+      const res = await action(shipmentId, payload(fix), controller.signal)
+      if (locationStoppedRef.current) return
       setShipment(res.shipment)
       connectedRef.current = true
       setRemainingKm(res.remaining_km)
       setLastSentAt(new Date().toISOString())
       setError(null)
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'GPS upload failed'
-      if (message.includes('no connected phone') || message.includes('not found')) {
-        connectedRef.current = false // Reset/release invalidates this driver's ownership.
+      if (controller.signal.aborted || locationStoppedRef.current) return
+      if (isDisconnectedError(err)) {
+        connectedRef.current = false
+        stopWatching()
+        setError('This phone was disconnected by the delivery team. Tap Reconnect my phone to share a fresh location again.')
+      } else if (!locationStoppedRef.current) {
+        setError('Your location could not be sent. We’ll keep trying. Check your connection and keep this page open.')
       }
-      setError('Your location could not be sent. We’ll keep trying. Check your connection and keep this page open.')
     } finally {
+      if (gpsRequestRef.current === controller) gpsRequestRef.current = null
       sendingRef.current = false
+      setBusy(false)
     }
-  }, [payload, shipmentId])
+  }, [payload, shipmentId, stopWatching])
 
   const startTracking = useCallback(() => {
     setError(null)
@@ -106,23 +126,27 @@ export function DriverPage({ shipmentId }: { shipmentId: string }) {
       return
     }
     setBusy(true)
+    locationStoppedRef.current = false
+    connectedRef.current = false
+    setShipment((current) => current ? { ...current, telemetry_source: 'phone' } : current)
     navigator.geolocation.getCurrentPosition(
       async (fix) => {
+        if (locationStoppedRef.current) return
         positionRef.current = fix
+        lastFixRef.current = fix
         setPosition(fix)
         setTracking(true)
         trackingRef.current = true
         await sendPosition(fix, true)
-        if (!trackingRef.current) return
+        if (locationStoppedRef.current || !connectedRef.current) return
         watchId.current = navigator.geolocation.watchPosition(
           (nextFix) => {
-            positionRef.current = nextFix
+            lastFixRef.current = nextFix
             setPosition(nextFix)
           },
-          () => setError('We can’t get a precise location. Turn on precise location in your browser settings and keep the screen on.'),
-          { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 },
+          () => setError('We can’t get a fresh GPS location. Turn on precise location and keep this page open. The last location is not a live update.'),
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 },
         )
-        setBusy(false)
       },
       () => {
         setBusy(false)
@@ -132,16 +156,34 @@ export function DriverPage({ shipmentId }: { shipmentId: string }) {
     )
   }, [sendPosition])
 
-  // One five-second sender: watchPosition only captures fixes; it never writes to the server.
+  // The watcher receives GPS changes; a separate fresh-fix request drives each
+  // five-second upload so a stale cached position is never presented as movement.
   useEffect(() => {
     if (!tracking) return
-    const timer = window.setInterval(() => {
-      if (trackingRef.current && positionRef.current) void sendPosition(positionRef.current)
-    }, PING_INTERVAL_MS)
+    const sendFreshPosition = () => {
+      if (!trackingRef.current || !connectedRef.current || sendingRef.current) return
+      navigator.geolocation.getCurrentPosition(
+        (fix) => {
+          if (!trackingRef.current || !connectedRef.current) return
+          if (fix.timestamp === lastFixRef.current?.timestamp || Date.now() - fix.timestamp > GPS_FIX_MAX_AGE_MS) {
+            setError('Waiting for a fresh GPS fix. The last location has not been sent again.')
+            return
+          }
+          positionRef.current = fix
+          setPosition(fix)
+          void sendPosition(fix)
+        },
+        () => setError('We can’t get a fresh GPS location. Turn on precise location and keep this page open. The last location is not a live update.'),
+        { enableHighAccuracy: true, maximumAge: 2000, timeout: 12000 },
+      )
+    }
+    const timer = window.setInterval(sendFreshPosition, PING_INTERVAL_MS)
     return () => window.clearInterval(timer)
   }, [tracking, sendPosition])
 
   useEffect(() => () => {
+    locationStoppedRef.current = true
+    gpsRequestRef.current?.abort()
     if (watchId.current !== null) navigator.geolocation?.clearWatch(watchId.current)
     trackingRef.current = false
   }, [])
@@ -164,6 +206,7 @@ export function DriverPage({ shipmentId }: { shipmentId: string }) {
   }
 
   const delivered = shipment?.status === 'delivered'
+  const staleFix = position !== null && Date.now() - position.timestamp > GPS_FIX_MAX_AGE_MS
 
   return (
     <main className="min-h-screen px-4 py-6 text-[var(--text)]">
@@ -189,8 +232,9 @@ export function DriverPage({ shipmentId }: { shipmentId: string }) {
           <div className="mt-5 rounded-xl bg-[var(--blue-soft)] p-4 text-xs leading-relaxed text-[var(--text)]">
             <div className="flex items-center gap-2 font-semibold"><Radio className="h-4 w-4 text-[var(--blue)]" />{tracking ? 'Location sharing is on' : 'Phone not connected'}</div>
             <p className="mt-2 text-[var(--muted)]">Allow precise location. Keep this page open and your screen on. Closing or locking your phone can pause updates.</p>
-            {tracking ? <p className="mt-2 text-[var(--muted)]">Your location is sent every 5 seconds.</p> : null}
+            {tracking ? <p className="mt-2 text-[var(--muted)]">Your phone requests a fresh location every 5 seconds.</p> : null}
             {position ? <p className="mt-2">Location accurate to about {Math.round(position.coords.accuracy)} metres</p> : null}
+            {tracking && staleFix ? <p className="mt-2 text-[var(--amber)]">Waiting for a fresh GPS fix. The last location has not been sent again.</p> : null}
             {lastSentAt ? <p className="mt-1">Last update received at {formatTime(lastSentAt)}</p> : null}
             {remainingKm !== null ? <p className="mt-1 font-semibold">{remainingKm.toFixed(1)} km remaining</p> : null}
           </div>

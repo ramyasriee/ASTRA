@@ -60,6 +60,7 @@ export function DashboardPage() {
     shipments,
     kpis,
     addShipment,
+    updateShipment,
     inventory,
     setInventory,
     simulated,
@@ -209,8 +210,8 @@ export function DashboardPage() {
 
   const handleReleasePhone = (id: string) =>
     void runAction('Phone disconnected. Demo movement has resumed.', async () => {
-      await releasePhone(id)
-      await refreshFullState()
+      const released = await releasePhone(id)
+      updateShipment(released)
     })
 
   const handleSilence = (id: string) =>

@@ -71,7 +71,7 @@ async def test_creation_returns_without_waiting_for_full_inventory_refresh(tmp_p
     async def should_not_refresh(*_args, **_kwargs):
         raise AssertionError("Creation should broadcast a single-shipment update, not rebuild all stock forecasts")
 
-    monkeypatch.setattr("app.services.live_tracking._broadcast_state", should_not_refresh)
+    monkeypatch.setattr("app.services.live_tracking._broadcast_phone_update", should_not_refresh)
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             response = await asyncio.wait_for(client.post("/api/shipments", json={

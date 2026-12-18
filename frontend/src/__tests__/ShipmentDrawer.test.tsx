@@ -18,15 +18,21 @@ describe('ShipmentDrawer', () => {
       simulated: true,
       events: Array.from({ length: 8 }, (_, index) => ({
         event_id: `event-${index}`, shipment_id: shipment.id, type: index === 0 ? 'dispatched' : 'gps_ping',
-        payload: { lat: 12.9, lng: 77.5, accuracy: 12 }, occurred_at: `2026-12-17T08:0${index}:00Z`, received_at: `2026-12-17T08:0${index}:00Z`,
+        payload: { lat: 12.9, lng: 77.5, accuracy_m: 18 }, occurred_at: `2026-12-17T08:0${index}:00Z`, received_at: `2026-12-17T08:0${index}:00Z`,
       })),
     }), { status: 200 })))
+  })
+
+  it('shows the accuracy recorded by a real phone GPS event', async () => {
+    render(<ShipmentDrawer shipmentId={shipment.id} liveShipment={shipment} auditTick={0} onClose={vi.fn()} />)
+    expect(await screen.findByText('Delivery started')).toBeInTheDocument()
+    expect(screen.getAllByText(/accurate to about 18 metres/).length).toBeGreaterThan(0)
   })
 
   it('keeps the beginning of the journey and never displays raw coordinates or event payloads', async () => {
     render(<ShipmentDrawer shipmentId={shipment.id} liveShipment={shipment} auditTick={0} onClose={vi.fn()} />)
     expect(await screen.findByText('Delivery started')).toBeInTheDocument()
-    expect(screen.getAllByText(/accurate to about 12 metres/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/accurate to about 18 metres/).length).toBeGreaterThan(0)
     expect(document.body).not.toHaveTextContent('event-0')
     expect(document.body).not.toHaveTextContent('12.9000')
     expect(document.querySelector('pre')).not.toBeInTheDocument()
