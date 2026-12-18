@@ -42,9 +42,20 @@ export function getWsUrl(): string {
   return deriveWsUrl(getApiBaseUrl(), import.meta.env.VITE_WS_URL as string | undefined)
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+export class RequestTimeoutError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'RequestTimeoutError'
+  }
+}
+
+async function requestJson<T>(
+  path: string,
+  init?: RequestInit,
+  { timeoutMs = 20000, timeoutMessage = 'The delivery service took too long to respond. Check whether the delivery appears in the list before trying again.' }: { timeoutMs?: number; timeoutMessage?: string } = {},
+): Promise<T> {
   const controller = new AbortController()
-  const timeout = window.setTimeout(() => controller.abort(), 20000)
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs)
   const onAbort = () => controller.abort()
   if (init?.signal) {
     if (init.signal.aborted) controller.abort()
@@ -60,7 +71,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   } catch (error) {
     if (controller.signal.aborted) {
       if (init?.signal?.aborted) throw new DOMException('The request was cancelled.', 'AbortError')
-      throw new Error('The delivery service took too long to respond. Check whether the delivery appears in the list before trying again.')
+      throw new RequestTimeoutError(timeoutMessage)
     }
     throw error
   } finally {
@@ -162,7 +173,10 @@ export function triggerRestockAgent(): Promise<{
   summary: string
   inventory: InventoryDashboardResponse
 }> {
-  return requestJson('/api/restocks/run', { method: 'POST' })
+  return requestJson('/api/restocks/run', { method: 'POST' }, {
+    timeoutMs: 90000,
+    timeoutMessage: 'The stock check is taking longer than expected. Please try again in a moment; your inventory has not been reset.',
+  })
 }
 
 export function approveRestock(

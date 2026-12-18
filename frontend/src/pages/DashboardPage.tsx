@@ -26,6 +26,7 @@ import {
   deleteHub,
   dismissRestock,
   releasePhone,
+  RequestTimeoutError,
   triggerRestockAgent,
   updateHub,
   updateAutopilot,
@@ -185,8 +186,8 @@ export function DashboardPage() {
     try {
       await fn()
       setFeedback(label)
-    } catch {
-      setFeedback('That action didn’t complete. Check the connection and try again.')
+    } catch (error) {
+      setFeedback(error instanceof RequestTimeoutError ? error.message : 'That action didn’t complete. Check the connection and try again.')
     } finally {
       setBusy(false)
     }

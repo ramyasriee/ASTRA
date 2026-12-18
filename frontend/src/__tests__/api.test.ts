@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest'
-import { deriveWsUrl, resolveApiBaseUrl } from '../lib/api'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { deriveWsUrl, resolveApiBaseUrl, triggerRestockAgent } from '../lib/api'
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
 describe('API & WebSocket URL resolution', () => {
   it('uses explicit VITE_API_URL and strips trailing slashes', () => {
@@ -19,5 +24,44 @@ describe('API & WebSocket URL resolution', () => {
     expect(deriveWsUrl('http://localhost:8000', 'ws://custom:8123/ws/live')).toBe(
       'ws://custom:8123/ws/live'
     )
+  })
+})
+
+describe('restock agent request', () => {
+  it('allows a stock check to finish after the normal 20-second timeout', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
+      setTimeout(() => {
+        if (init?.signal?.aborted) {
+          reject(new DOMException('The request timed out.', 'AbortError'))
+          return
+        }
+        resolve(new Response(JSON.stringify({
+          action: 'agent_run',
+          run_id: 'RUN-1',
+          summary: 'Stock check complete.',
+          inventory: {},
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      }, 22000)
+    })))
+
+    const result = triggerRestockAgent()
+    const assertion = expect(result).resolves.toMatchObject({ action: 'agent_run', run_id: 'RUN-1' })
+    void assertion.catch(() => undefined)
+    await vi.advanceTimersByTimeAsync(22000)
+    await assertion
+  })
+
+  it('explains a stock-check timeout without reporting a delivery failure', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('The request timed out.', 'AbortError')), { once: true })
+    })))
+
+    const result = triggerRestockAgent()
+    const assertion = expect(result).rejects.toThrow('The stock check is taking longer than expected')
+    void assertion.catch(() => undefined)
+    await vi.advanceTimersByTimeAsync(90000)
+    await assertion
   })
 })
