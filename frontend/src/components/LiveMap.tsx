@@ -165,7 +165,13 @@ export default function LiveMap({
 
     mapRef.current = map
 
+    // Grid expansion and the opening details pane change the map's real size.
+    // Resize from the container rather than only from the browser window.
+    const resizeObserver = new ResizeObserver(() => map.resize())
+    if (containerRef.current) resizeObserver.observe(containerRef.current)
+
     return () => {
+      resizeObserver.disconnect()
       mapLoadedRef.current = false
       setReadyMap(null)
       map.remove()

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowRight, Check, CheckCircle2, Clock3, Copy, ExternalLink, LoaderCircle, MapPin, Package, Smartphone, Warehouse, X } from 'lucide-react'
 import { fetchShipmentDetail } from '../lib/api'
 import { eventDescription, eventTitle, readableRisk } from '../lib/displayText'
-import { formatDateTime, formatDuration, formatMoney, formatUtcTime } from '../lib/format'
+import { formatDateTime, formatDuration, formatMoney, formatTime } from '../lib/format'
 import { STATUS_META } from '../lib/statusMeta'
 import { ShipmentSourceBadge } from './ShipmentSourceBadge'
 import type { InventoryItemOut, ShipmentDetailResponse, ShipmentSummary } from '../lib/types'
@@ -72,8 +72,8 @@ export function ShipmentDrawer({ shipmentId, liveShipment, linkedInventoryItem, 
         <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-5">
           <div><div className="detail-label">Products</div><div className="detail-value">{shipment.quantity} × {shipment.product}</div></div>
           <div><div className="detail-label">Order value</div><div className="detail-value">{formatMoney(shipment.value)}</div></div>
-          <div><div className="detail-label">Promised arrival</div><div className="detail-value">{formatUtcTime(shipment.due_at)}</div></div>
-          <div><div className="detail-label">{shipment.status === 'delivered' ? 'Arrived' : 'Expected arrival'}</div><div className={`detail-value ${deltaMin > 0 ? 'text-[var(--red)]' : 'text-[var(--green)]'}`}>{formatUtcTime(shipment.eta)}{shipment.status !== 'delivered' ? <span className="mt-1 block text-[11px] font-normal">{deltaMin > 0 ? `${formatDuration(deltaMin)} later than promised` : `${formatDuration(deltaMin)} before the promise`}</span> : null}</div></div>
+          <div><div className="detail-label">Promised arrival</div><div className="detail-value">{formatTime(shipment.due_at)}</div></div>
+          <div><div className="detail-label">{shipment.status === 'delivered' ? 'Arrived' : 'Expected arrival'}</div><div className={`detail-value ${deltaMin > 0 ? 'text-[var(--red)]' : 'text-[var(--green)]'}`}>{formatTime(shipment.eta)}{shipment.status !== 'delivered' ? <span className="mt-1 block text-[11px] font-normal">{deltaMin > 0 ? `${formatDuration(deltaMin)} later than promised` : `${formatDuration(deltaMin)} before the promise`}</span> : null}</div></div>
           <div className="col-span-2"><div className="detail-label">Supplier</div><div className="detail-value">{shipment.supplier_name}</div></div>
           {shipment.route_distance_km ? <div><div className="detail-label">Route distance</div><div className="detail-value">{shipment.route_distance_km.toFixed(1)} km</div></div> : null}
           {shipment.gps_accuracy_m != null ? <div><div className="detail-label">Location accuracy</div><div className="detail-value">Within {Math.round(shipment.gps_accuracy_m)} metres</div></div> : null}

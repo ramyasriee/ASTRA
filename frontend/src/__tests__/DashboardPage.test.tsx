@@ -65,6 +65,8 @@ describe('DashboardPage delivery workspace', () => {
     expect(await screen.findByText(/100% on track/)).toBeInTheDocument()
     expect(await screen.findByText('Koramangala Tech Press')).toBeInTheDocument()
     expect(screen.getByText('Demo fleet')).toBeInTheDocument()
+    expect(document.querySelector('.dashboard-grid')).not.toHaveClass('has-details')
+    expect(document.querySelector('.brand-mark img')).toHaveAttribute('src', '/papertrail-mark.svg')
     const socket = MockWebSocket.instances[0]
     act(() => {
       socket.emitOpen()
@@ -74,12 +76,14 @@ describe('DashboardPage delivery workspace', () => {
     await waitFor(() => expect(screen.getAllByText('May arrive late').length).toBeGreaterThanOrEqual(2))
     await user.click(screen.getByRole('button', { name: 'View delivery for Koramangala Tech Press' }))
     expect(await screen.findByText('Delivery journey')).toBeInTheDocument()
+    expect(document.querySelector('.dashboard-grid')).toHaveClass('has-details')
     expect(await screen.findByText('Delivery started')).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent('11111111-1111')
     expect(document.body).not.toHaveTextContent('"lat"')
     expect(document.body).not.toHaveTextContent('Append-Only')
     await user.click(screen.getByRole('button', { name: 'Close delivery details' }))
     await waitFor(() => expect(document.querySelector('.shipment-detail-backdrop')).not.toBeInTheDocument())
+    expect(document.querySelector('.dashboard-grid')).not.toHaveClass('has-details')
   })
 
   it('keeps scenario actions behind the collapsed panel and preserves reconnect behavior', async () => {

@@ -1,5 +1,6 @@
-import { BookOpen, Boxes, Building2, Map, PackagePlus, Radio, Smartphone, Wifi } from 'lucide-react'
-import { formatUtcTime } from '../lib/format'
+import { Boxes, Building2, Map, PackagePlus, Radio, Smartphone, Wifi } from 'lucide-react'
+import { BrandMark } from './BrandMark'
+import { formatTime } from '../lib/format'
 import type { ConnectionState, DashboardKPIs, InventoryKPIs } from '../lib/types'
 
 export type ControlRoomTab = 'dispatch' | 'inventory'
@@ -37,7 +38,7 @@ export function HeaderKPI({
     <header className="app-header">
       <div className="header-main">
         <a href="/" className="flex items-center gap-3 text-[var(--text)] no-underline" aria-label="PaperTrail home">
-          <span className="brand-mark"><BookOpen className="h-5 w-5" aria-hidden="true" /></span>
+          <BrandMark />
           <span>
             <h1 className="brand-name">PaperTrail</h1>
             <p className="brand-subtitle">Dunder Mifflin · Bengaluru and Karnataka</p>
@@ -69,7 +70,7 @@ export function HeaderKPI({
           <span className="connection-note" role="status">
             <Wifi className={`h-3.5 w-3.5 ${connectionState === 'connected' ? 'text-[var(--green)]' : 'text-[var(--amber)]'}`} />
             {connectionState === 'connected' ? 'Updates on' : connectionState === 'reconnecting' ? 'Reconnecting…' : 'Connecting…'}
-            {lastUpdatedAt && connectionState === 'connected' ? <span className="hidden sm:inline"> · {formatUtcTime(lastUpdatedAt)}</span> : null}
+            {lastUpdatedAt && connectionState === 'connected' ? <span className="hidden sm:inline"> · {formatTime(lastUpdatedAt)}</span> : null}
           </span>
           <span className="text-xs font-semibold text-[var(--text)]" title="Deliveries that are on time or completed">{kpis.promises_on_track_pct.toFixed(0)}% on track{needsAttention ? '' : ' · all clear'}</span>
         </div>

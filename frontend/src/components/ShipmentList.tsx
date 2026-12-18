@@ -1,6 +1,6 @@
 import { memo, useDeferredValue } from 'react'
 import { ArrowRight, Clock3, Package, Search, Truck, X } from 'lucide-react'
-import { formatPlace, formatUtcShort } from '../lib/format'
+import { formatPlace, formatTimeShort } from '../lib/format'
 import { STATUS_META } from '../lib/statusMeta'
 import { ShipmentSourceBadge } from './ShipmentSourceBadge'
 import type { ShipmentSummary } from '../lib/types'
@@ -42,7 +42,7 @@ const DeliveryCard = memo(function DeliveryCard({ shipment, selected, onSelect }
       <div className="mb-3 flex items-center gap-2 text-xs text-[var(--muted)]"><Package className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{shipment.quantity} × {shipment.product}</span></div>
       <div className="delivery-meta">
         <ShipmentSourceBadge source={shipment.telemetry_source} />
-        <span className="ml-auto flex items-center gap-1 whitespace-nowrap"><Clock3 className="h-3.5 w-3.5" />{shipment.status === 'delivered' ? 'Completed' : 'Arrives'} {formatUtcShort(shipment.eta)}<ArrowRight className="h-3 w-3" /></span>
+        <span className="ml-auto flex items-center gap-1 whitespace-nowrap"><Clock3 className="h-3.5 w-3.5" />{shipment.status === 'delivered' ? 'Completed' : 'Arrives'} {formatTimeShort(shipment.eta)}<ArrowRight className="h-3 w-3" /></span>
       </div>
     </button>
   )

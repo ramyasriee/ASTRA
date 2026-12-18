@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { BookOpen, CheckCircle2, Clock3, MapPin, Navigation, Package, Radio, Smartphone, Square, TriangleAlert } from 'lucide-react'
+import { CheckCircle2, Clock3, MapPin, Navigation, Package, Radio, Smartphone, Square, TriangleAlert } from 'lucide-react'
+import { BrandMark } from '../components/BrandMark'
 import { connectPhone, deliverPhoneShipment, fetchShipmentDetail, sendPhonePing } from '../lib/api'
-import { formatUtcTime } from '../lib/format'
+import { formatTime } from '../lib/format'
 import { STATUS_META } from '../lib/statusMeta'
 import type { PhonePosition, ShipmentSummary } from '../lib/types'
 
@@ -168,7 +169,7 @@ export function DriverPage({ shipmentId }: { shipmentId: string }) {
     <main className="min-h-screen px-4 py-6 text-[var(--text)]">
       <div className="mx-auto max-w-lg space-y-4">
         <header className="flex items-center gap-3 px-1 pb-2">
-          <span className="brand-mark"><BookOpen className="h-5 w-5" /></span>
+          <BrandMark />
           <div><h1 className="brand-name">PaperTrail</h1><p className="section-description">Your delivery</p></div>
           {shipment ? <span className={`status-pill ${STATUS_META[shipment.status].pillClass} ml-auto`}>{STATUS_META[shipment.status].label}</span> : null}
         </header>
@@ -178,7 +179,7 @@ export function DriverPage({ shipmentId }: { shipmentId: string }) {
           {shipment ? <>
             <div className="mt-5 flex items-start gap-3 border-t border-[var(--line)] pt-5"><MapPin className="mt-0.5 h-5 w-5 shrink-0 text-[var(--blue)]" /><div><div className="detail-label">Destination</div><div className="mt-1 text-sm font-semibold">{shipment.destination}</div></div></div>
             <div className="mt-5 flex items-start gap-3"><Package className="mt-0.5 h-5 w-5 shrink-0 text-[var(--muted)]" /><div><div className="detail-label">Products</div><div className="mt-1 text-sm font-semibold">{shipment.quantity} × {shipment.product}</div></div></div>
-            <div className="mt-5 grid grid-cols-2 gap-3"><div className="soft-card p-3"><Clock3 className="h-4 w-4 text-[var(--muted)]" /><div className="detail-label mt-2">Promised arrival</div><div className="detail-value">{formatUtcTime(shipment.due_at)}</div></div><div className="soft-card p-3"><Navigation className="h-4 w-4 text-[var(--muted)]" /><div className="detail-label mt-2">Expected arrival</div><div className="detail-value">{formatUtcTime(shipment.eta)}</div></div></div>
+            <div className="mt-5 grid grid-cols-2 gap-3"><div className="soft-card p-3"><Clock3 className="h-4 w-4 text-[var(--muted)]" /><div className="detail-label mt-2">Promised arrival</div><div className="detail-value">{formatTime(shipment.due_at)}</div></div><div className="soft-card p-3"><Navigation className="h-4 w-4 text-[var(--muted)]" /><div className="detail-label mt-2">Expected arrival</div><div className="detail-value">{formatTime(shipment.eta)}</div></div></div>
           </> : null}
         </section>
         {!delivered ? <section className="surface-card p-5">
@@ -190,7 +191,7 @@ export function DriverPage({ shipmentId }: { shipmentId: string }) {
             <p className="mt-2 text-[var(--muted)]">Allow precise location. Keep this page open and your screen on. Closing or locking your phone can pause updates.</p>
             {tracking ? <p className="mt-2 text-[var(--muted)]">Your location is sent every 5 seconds.</p> : null}
             {position ? <p className="mt-2">Location accurate to about {Math.round(position.coords.accuracy)} metres</p> : null}
-            {lastSentAt ? <p className="mt-1">Last update received at {formatUtcTime(lastSentAt)}</p> : null}
+            {lastSentAt ? <p className="mt-1">Last update received at {formatTime(lastSentAt)}</p> : null}
             {remainingKm !== null ? <p className="mt-1 font-semibold">{remainingKm.toFixed(1)} km remaining</p> : null}
           </div>
         </section> : null}

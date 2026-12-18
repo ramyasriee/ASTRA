@@ -40,9 +40,11 @@ from app.services.ingestion import ingest_event, list_shipments_dashboard
 from app.services.routing import (
     PlannedRoute,
     haversine_km as distance_km,
+    next_shipment_number,
     plan_route,
     project_route_progress,
     save_route_plan,
+    shipment_allocation_lock,
     straight_route,
 )
 from app.ws.manager import ConnectionManager
@@ -140,82 +142,93 @@ async def create_shipment(
     origin_lat = supplier_status.lat if supplier_status is not None else hub.lat
     origin_lng = supplier_status.lng if supplier_status is not None else hub.lng
 
-    existing_ids = (
-        await session.execute(select(Shipment.id).where(Shipment.id.like("SHP-3%")))
-    ).scalars().all()
-    numbers = [int(value[4:]) for value in existing_ids if value[4:].isdigit()]
-    shipment_id = f"SHP-{max(numbers, default=300) + 1}"
-    now = utc_now()
+    # SELECTs must not keep a Postgres transaction open during the network wait.
+    await session.commit()
     planned = await _route_metrics(
         (origin_lat, origin_lng),
         (body.destination_lat, body.destination_lng),
         settings,
     )
-    due_at = now + timedelta(minutes=body.promised_in_minutes)
-    eta = now + max(timedelta(minutes=2), timedelta(seconds=planned.duration_seconds))
-    status = "at_risk" if eta > due_at else "on_time"
+    async with shipment_allocation_lock(settings):
+        existing_ids = (await session.execute(select(Shipment.id))).scalars().all()
+        shipment_id = f"SHP-{next_shipment_number(existing_ids, 301)}"
+        now = utc_now()
+        due_at = now + timedelta(minutes=body.promised_in_minutes)
+        eta = now + max(timedelta(minutes=2), timedelta(seconds=planned.duration_seconds))
+        status = "at_risk" if eta > due_at else "on_time"
 
-    # Flush in foreign-key dependency order for both SQLite and Postgres.
-    order_id = f"ORD-LIVE-{uuid.uuid4().hex[:10].upper()}"
-    session.add(
-        Order(
-            id=order_id,
-            customer=body.customer,
-            product=body.product or sku.name,
-            quantity=body.quantity,
-            value=round(body.quantity * sku.unit_cost, 2),
+        # Flush in foreign-key dependency order for both SQLite and Postgres.
+        order_id = f"ORD-LIVE-{uuid.uuid4().hex[:10].upper()}"
+        session.add(
+            Order(
+                id=order_id,
+                customer=body.customer,
+                product=body.product or sku.name,
+                quantity=body.quantity,
+                value=round(body.quantity * sku.unit_cost, 2),
+            )
         )
-    )
-    session.add(
-        Shipment(
-            id=shipment_id,
-            order_id=order_id,
-            supplier_id=supplier.id,
-            origin=supplier.location,
-            destination=body.destination,
-            route=[[lat, lng] for lat, lng in planned.points],
-            status=status,
-            last_lat=origin_lat,
-            last_lng=origin_lng,
-            eta=eta,
-            last_event_at=now,
+        session.add(
+            Shipment(
+                id=shipment_id,
+                order_id=order_id,
+                supplier_id=supplier.id,
+                origin=supplier.location,
+                destination=body.destination,
+                route=[[lat, lng] for lat, lng in planned.points],
+                status=status,
+                last_lat=origin_lat,
+                last_lng=origin_lng,
+                eta=eta,
+                last_event_at=now,
+            )
         )
-    )
-    session.add(Promise(id=f"PRM-LIVE-{uuid.uuid4().hex[:10].upper()}", order_id=order_id, due_at=due_at, status=status))
-    await session.flush()
-    await save_route_plan(session, shipment_id, planned)
-    session.add(
-        ShipmentInventoryLink(
-            shipment_id=shipment_id,
-            hub_id=hub.id,
-            sku_id=sku.id,
-            shipment_kind="customer_delivery",
-            quantity=float(body.quantity),
+        session.add(Promise(id=f"PRM-LIVE-{uuid.uuid4().hex[:10].upper()}", order_id=order_id, due_at=due_at, status=status))
+        await session.flush()
+        await save_route_plan(session, shipment_id, planned)
+        session.add(
+            ShipmentInventoryLink(
+                shipment_id=shipment_id,
+                hub_id=hub.id,
+                sku_id=sku.id,
+                shipment_kind="customer_delivery",
+                quantity=float(body.quantity),
+            )
         )
-    )
-    session.add(
-        Event(
-            event_id=str(uuid.uuid4()),
-            shipment_id=shipment_id,
-            type="dispatched",
-            payload={
-                "lat": origin_lat,
-                "lng": origin_lng,
-                "eta": eta.isoformat(),
-                "source": "operator",
-                "message": "Shipment created by control-room operator",
-                "route_provider": planned.provider,
-                "route_distance_km": round(planned.distance_km, 3),
-                "route_duration_seconds": round(planned.duration_seconds, 1),
-                "live_traffic": False,
-            },
-            occurred_at=now,
-            received_at=now,
+        session.add(
+            Event(
+                event_id=str(uuid.uuid4()),
+                shipment_id=shipment_id,
+                type="dispatched",
+                payload={
+                    "lat": origin_lat,
+                    "lng": origin_lng,
+                    "eta": eta.isoformat(),
+                    "source": "operator",
+                    "message": "Shipment created by control-room operator",
+                    "route_provider": planned.provider,
+                    "route_distance_km": round(planned.distance_km, 3),
+                    "route_duration_seconds": round(planned.duration_seconds, 1),
+                    "live_traffic": False,
+                },
+                occurred_at=now,
+                received_at=now,
+            )
         )
-    )
-    await session.commit()
+        await session.commit()
     summary = await _summary(session, shipment_id)
-    await _broadcast_state(ws_manager, session, settings)
+    if ws_manager is not None and ws_manager.active_count > 0:
+        from app.services.ingestion import list_shipments_dashboard
+
+        # Stock is unchanged by an order, so avoid rebuilding every forecast
+        # before the driver link can be shown.
+        dashboard = await list_shipments_dashboard(session)
+        await ws_manager.broadcast_json({
+            "type": "shipment_updated",
+            "simulated": True,
+            "shipment": summary.model_dump(mode="json"),
+            "kpis": dashboard.kpis.model_dump(mode="json"),
+        })
     return summary
 
 

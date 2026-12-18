@@ -42,10 +42,27 @@ export function getWsUrl(): string {
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${getApiBaseUrl()}${path}`, {
-    headers: { 'Content-Type': 'application/json' },
-    ...init,
-  })
+  const controller = new AbortController()
+  const timeout = window.setTimeout(() => controller.abort(), 20000)
+  if (init?.signal) {
+    if (init.signal.aborted) controller.abort()
+    else init.signal.addEventListener('abort', () => controller.abort(), { once: true })
+  }
+  let res: Response
+  try {
+    res = await fetch(`${getApiBaseUrl()}${path}`, {
+      headers: { 'Content-Type': 'application/json' },
+      ...init,
+      signal: controller.signal,
+    })
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error('The delivery service took too long to respond. Check whether the delivery appears in the list before trying again.')
+    }
+    throw error
+  } finally {
+    window.clearTimeout(timeout)
+  }
   if (!res.ok) {
     const text = await res.text()
     let message = text || `HTTP ${res.status}`

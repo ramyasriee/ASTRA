@@ -6,6 +6,13 @@ afterEach(() => {
   cleanup()
 })
 
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+globalThis.ResizeObserver = ResizeObserverStub
+
 // MapLibre requires WebGL canvas APIs unavailable in jsdom; stub MapLibre GL while
 // still mounting/unmounting Marker elements into the map container DOM for test assertions.
 vi.mock('maplibre-gl', () => {
@@ -33,6 +40,10 @@ vi.mock('maplibre-gl', () => {
     }
     setStyle() {}
     remove() {}
+    resize() {
+      const g = globalThis as unknown as { __mapResizeCalls?: number }
+      g.__mapResizeCalls = (g.__mapResizeCalls ?? 0) + 1
+    }
   }
 
   class MockMarker {

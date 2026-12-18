@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
@@ -22,6 +22,24 @@ from app.models.tables import LiveTracking, Shipment, ShipmentRoutePlan, utc_now
 logger = logging.getLogger(__name__)
 
 Point = tuple[float, float]  # latitude, longitude
+
+
+def shipment_allocation_lock(settings: Settings) -> asyncio.Lock:
+    """Serialize ID allocation in the intentionally single-process demo service."""
+    lock = getattr(settings, "_papertrail_shipment_allocation_lock", None)
+    if lock is None:
+        lock = asyncio.Lock()
+        object.__setattr__(settings, "_papertrail_shipment_allocation_lock", lock)
+    return lock
+
+
+def next_shipment_number(shipment_ids: Any, minimum: int) -> int:
+    numbers = [
+        int(value[4:]) for value in shipment_ids
+        if isinstance(value, str) and value.startswith("SHP-")
+        and value[4:].isdigit() and int(value[4:]) >= minimum
+    ]
+    return max(numbers, default=minimum - 1) + 1
 
 
 @dataclass(frozen=True)
@@ -95,10 +113,20 @@ async def upgrade_simulated_routes(session: AsyncSession, settings: Settings) ->
         await session.execute(
             select(Shipment)
             .outerjoin(LiveTracking, LiveTracking.shipment_id == Shipment.id)
-            .where(Shipment.status != "delivered", LiveTracking.shipment_id.is_(None))
+            .outerjoin(ShipmentRoutePlan, ShipmentRoutePlan.shipment_id == Shipment.id)
+            .where(
+                Shipment.status != "delivered",
+                LiveTracking.shipment_id.is_(None),
+                or_(
+                    ShipmentRoutePlan.shipment_id.is_(None),
+                    ShipmentRoutePlan.provider != "osrm_road_estimate",
+                ),
+            )
             .order_by(Shipment.id)
         )
     ).scalars().all()
+    # Do not hold a database transaction or lock rows while contacting OSRM.
+    await session.commit()
     candidates: list[tuple[str, Point, Point]] = []
     for shipment in shipments:
         if len(shipment.route) < 2:
@@ -159,12 +187,16 @@ class OsrmRouter:
         if cached is not None and now - cached[0] < 3600:
             return cached[1]
 
+        request_started = time.monotonic()
         try:
-            route = await self._request_route(key[0], key[1])
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            # A busy public service must not delay a phone connection or a new
+            # delivery indefinitely. Fall back explicitly after a bounded wait.
+            async with asyncio.timeout(self.settings.routing_wait_seconds):
+                route = await self._request_route(key[0], key[1])
+        except (TimeoutError, httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             logger.warning("OSRM unavailable; using straight-line route: %s", exc)
             return fallback
-        self._cache[key] = (now, route)
+        self._cache[key] = (request_started, route)
         return route
 
     async def _request_route(self, origin: Point, destination: Point) -> PlannedRoute:

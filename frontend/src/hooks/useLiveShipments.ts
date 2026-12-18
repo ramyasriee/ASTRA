@@ -44,6 +44,28 @@ export function useLiveShipments() {
   const reconnectTimerRef = useRef<number | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
   const unmountedRef = useRef(false)
+  const shipmentsRef = useRef<ShipmentSummary[]>([])
+  shipmentsRef.current = shipments
+
+  const addShipment = useCallback((shipment: ShipmentSummary) => {
+    const currentShipments = shipmentsRef.current
+    const isNew = !currentShipments.some((item) => item.id === shipment.id)
+    const nextShipments = [...currentShipments.filter((item) => item.id !== shipment.id), shipment]
+    shipmentsRef.current = nextShipments
+    setShipments(nextShipments)
+    if (isNew) {
+      setKpis((current) => {
+        const next = { ...current, total_promises: current.total_promises + 1 }
+        if (shipment.status === 'on_time') next.on_time += 1
+        if (shipment.status === 'at_risk') next.at_risk += 1
+        if (shipment.status === 'silent') next.silent += 1
+        if (shipment.status === 'delivered') next.delivered += 1
+        next.promises_on_track_pct = Math.round(((next.on_time + next.delivered) / next.total_promises) * 1000) / 10
+        return next
+      })
+    }
+    setLastUpdatedAt(new Date().toISOString())
+  }, [])
 
   const refreshFullState = useCallback(async () => {
     try {
@@ -153,6 +175,7 @@ export function useLiveShipments() {
   return {
     shipments,
     kpis,
+    addShipment,
     inventory,
     setInventory,
     simulated,

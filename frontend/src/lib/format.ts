@@ -1,18 +1,20 @@
+const DISPLAY_TIME_ZONE = 'Asia/Kolkata'
+
 const timeFormatter = new Intl.DateTimeFormat('en-IN', {
-  hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'UTC', timeZoneName: 'short',
+  hour: 'numeric', minute: '2-digit', hour12: true, timeZone: DISPLAY_TIME_ZONE, timeZoneName: 'short',
 })
 
 const dateTimeFormatter = new Intl.DateTimeFormat('en-IN', {
   day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true,
-  timeZone: 'UTC', timeZoneName: 'short',
+  timeZone: DISPLAY_TIME_ZONE, timeZoneName: 'short',
 })
 
-export function formatUtcTime(iso: string): string {
+export function formatTime(iso: string): string {
   return timeFormatter.format(new Date(iso))
 }
 
-export function formatUtcShort(iso: string): string {
-  return formatUtcTime(iso)
+export function formatTimeShort(iso: string): string {
+  return formatTime(iso)
 }
 
 export function formatDateTime(iso: string): string {

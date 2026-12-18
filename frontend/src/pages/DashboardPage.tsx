@@ -59,6 +59,7 @@ export function DashboardPage() {
   const {
     shipments,
     kpis,
+    addShipment,
     inventory,
     setInventory,
     simulated,
@@ -194,9 +195,12 @@ export function DashboardPage() {
     setBusy(true)
     try {
       const shipment = await createShipment(body)
-      await refreshFullState()
+      addShipment(shipment)
       handleSelectShipment(shipment.id)
       setFeedback(`Delivery created for ${shipment.customer}.`)
+      // The order is already saved. Reconcile the rest of the fleet in the
+      // background instead of holding the success dialog behind another refresh.
+      void refreshFullState()
       return shipment
     } finally {
       setBusy(false)
@@ -327,16 +331,16 @@ export function DashboardPage() {
   }
 
   const wideScreen = useMediaQuery('(min-width: 1280px)')
-  const narrowScreen = useMediaQuery('(max-width: 1279px)')
   const detailId = detailsOpen ? selectedId : null
-  const visibleDetailId = narrowScreen ? detailId : wideScreen ? (detailId ?? focusedId) : null
+  const visibleDetailId = detailId
   const liveSelectedShipment = shipments.find((shipment) => shipment.id === visibleDetailId)
   const linkedInventoryItem = liveSelectedShipment?.hub_id && liveSelectedShipment.sku_id
     ? inventory?.items.find((item) => item.hub_id === liveSelectedShipment.hub_id && item.sku_id === liveSelectedShipment.sku_id)
     : undefined
-  const mapSelectedId = focusedId ?? selectedId
+  const mapSelectedId = selectedId ?? focusedId
+  const desktopDetailsOpen = wideScreen && detailId !== null && liveSelectedShipment !== undefined
   const livePhoneCount = shipments.filter((shipment) => shipment.telemetry_source === 'phone' && shipment.status !== 'delivered').length
-  const closeDetails = () => { setSelectedId(null); setDetailsOpen(false) }
+  const closeDetails = () => { setSelectedId(null); setDetailsOpen(false); setFocusedId(null) }
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--canvas)] text-[var(--text)] lg:h-screen lg:overflow-hidden">
@@ -355,9 +359,10 @@ export function DashboardPage() {
       />
 
       {error ? <div className="mx-6 mb-3" role="alert"><div className="inline-alert"><TriangleAlert className="h-4 w-4 shrink-0" />We can’t reach the delivery service. We’ll keep trying to reconnect.</div></div> : null}
+      <div key={activeTab} className="workspace-view flex min-h-0 flex-1 flex-col">
       {activeTab === 'dispatch' ? <main className="min-h-0 flex-1 lg:flex lg:flex-col lg:overflow-y-auto">
         <ChaosPanel shipments={shipments} targetId={chaosTargetId} onTargetChange={handleChaosTargetChange} speed={speed} onSpeedChange={handleSpeedChange} onDelay={handleDelay} onSilence={handleSilence} onResume={handleResume} onDuplicate={handleDuplicate} onDemandSurge={inventory ? handleDemandSurge : undefined} onSupplierOutage={inventory ? handleSupplierOutage : undefined} onReset={handleReset} busy={busy} />
-        <div className="dashboard-grid flex-1">
+        <div className={`dashboard-grid flex-1${desktopDetailsOpen ? ' has-details' : ''}`}>
           <ShipmentList allShipments={shipments} filteredShipments={filteredShipments} focusedId={mapSelectedId} filter={filter} searchQuery={searchQuery} onFilterChange={handleFilterChange} onSearchChange={handleSearchChange} onSearchSubmit={handleSearchSubmit} onSelect={handleSelectShipment} />
           <div className="map-column">
             <Suspense fallback={<div className="map-shell flex flex-1 items-center justify-center text-sm text-[var(--muted)]">Loading the delivery map…</div>}>
@@ -365,11 +370,14 @@ export function DashboardPage() {
             </Suspense>
           </div>
           {detailId ? <div className="shipment-detail-backdrop" onClick={closeDetails} aria-hidden="true" /> : null}
-          <ShipmentDrawer shipmentId={visibleDetailId} liveShipment={liveSelectedShipment} linkedInventoryItem={linkedInventoryItem} auditTick={detailId ? (auditTickByShipment[detailId] ?? 0) : 0} onInspectHubInventory={handleInspectHubInventory} onReleasePhone={handleReleasePhone} onClose={closeDetails} />
+          <div className="shipment-detail-slot">
+            <ShipmentDrawer shipmentId={visibleDetailId} liveShipment={liveSelectedShipment} linkedInventoryItem={linkedInventoryItem} auditTick={detailId ? (auditTickByShipment[detailId] ?? 0) : 0} onInspectHubInventory={handleInspectHubInventory} onReleasePhone={handleReleasePhone} onClose={closeDetails} />
+          </div>
         </div>
       </main> : <Suspense fallback={<div className="flex flex-1 items-center justify-center p-12 text-sm text-[var(--muted)]">Loading stock overview…</div>}>
         <InventoryPredictorView inventory={inventory} selectedItemId={selectedInventoryId} onSelectItem={setSelectedInventoryId} hubFilter={hubFilter} onHubFilterChange={setHubFilter} busy={busy} onRunAgent={handleRunAgent} onApproveRestock={handleApproveRestock} onDismissRestock={handleDismissRestock} onToggleAutopilot={handleToggleAutopilot} onDemandSurge={handleDemandSurge} onSupplierOutage={handleSupplierOutage} onAskAgent={handleAskAgent} onOpenShipment={handleOpenShipmentFromAgent} />
       </Suspense>}
+      </div>
 
       {showCreateShipment && inventory && (
         <CreateShipmentDialog

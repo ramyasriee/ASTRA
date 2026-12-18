@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ArrowRight, Check, Play, Send, ShieldCheck, Sparkles, Truck, X } from 'lucide-react'
 import { humanize, readableText } from '../lib/displayText'
-import { formatDuration, formatMoney, formatUtcTime } from '../lib/format'
+import { formatDuration, formatMoney, formatTime } from '../lib/format'
 import type { AgentRunOut, AskAgentResponse, AutopilotConfigOut, RestockRecommendationOut } from '../lib/types'
 
 interface RestockAgentPanelProps {
@@ -63,7 +63,7 @@ export function RestockAgentPanel({ recommendations, agentRuns, autopilot, busy,
 
       <section className="surface-card p-5" aria-labelledby="restock-answer-title">
         <h2 id="restock-answer-title" className="section-title">Latest stock review</h2>
-        {latestRun ? <div className="mt-3"><p className="text-xs leading-relaxed text-[var(--muted)]">{readableText(latestRun.summary)}</p><div className="mt-3 flex flex-wrap gap-2 text-xs"><span className="status-pill status-silent">{latestRun.recommendations_created} suggestions</span>{latestRun.auto_dispatched_count > 0 ? <span className="status-pill status-on_time">{latestRun.auto_dispatched_count} sent automatically</span> : null}<span className="ml-auto text-[var(--muted)]">{formatUtcTime(latestRun.created_at)}</span></div></div> : <p className="section-description">Run a stock check to review low-stock products and delivery risks.</p>}
+        {latestRun ? <div className="mt-3"><p className="text-xs leading-relaxed text-[var(--muted)]">{readableText(latestRun.summary)}</p><div className="mt-3 flex flex-wrap gap-2 text-xs"><span className="status-pill status-silent">{latestRun.recommendations_created} suggestions</span>{latestRun.auto_dispatched_count > 0 ? <span className="status-pill status-on_time">{latestRun.auto_dispatched_count} sent automatically</span> : null}<span className="ml-auto text-[var(--muted)]">{formatTime(latestRun.created_at)}</span></div></div> : <p className="section-description">Run a stock check to review low-stock products and delivery risks.</p>}
         <form className="mt-5" onSubmit={(event) => { event.preventDefault(); void ask(question) }}>
           <label htmlFor="stock-question" className="text-[13px] font-semibold">Ask about your stock</label>
           <div className="mt-2 flex gap-2"><input id="stock-question" aria-label="Ask Ops Agent" className="text-field" value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Which warehouse needs stock first?" /><button type="submit" aria-label="Ask about stock" className="primary-button !px-3" disabled={asking || !question.trim()}><Send className="h-4 w-4" /></button></div>

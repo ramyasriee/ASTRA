@@ -1,3 +1,4 @@
+import { formatTime } from './format'
 import type { RiskTier, ShipmentEvent, ShipmentStatus } from './types'
 
 const LABELS: Record<string, string> = {
@@ -58,7 +59,7 @@ export function eventDescription(event: ShipmentEvent): string {
   const number = (key: string) => typeof payload[key] === 'number' ? payload[key] as number : null
   if (event.type === 'eta_delayed') {
     const eta = text('eta') ?? text('new_eta')
-    return eta ? `Expected arrival moved to ${new Date(eta).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short' })}.` : 'The expected arrival time has moved later.'
+    return eta ? `Expected arrival moved to ${formatTime(eta)}.` : 'The expected arrival time has moved later.'
   }
   if (event.type === 'gps_ping') {
     const accuracy = number('accuracy') ?? number('gps_accuracy_m')

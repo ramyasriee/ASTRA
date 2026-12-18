@@ -41,7 +41,7 @@ from app.models.tables import (
 from app.services.llm_advisor import detect_configured_provider, enrich_recommendation_rationale
 from app.services.hubs import active_hub_ids, deletable_custom_hub_ids, get_hub, hub_states
 from app.services.predictor import compute_all_forecasts
-from app.services.routing import plan_route, save_route_plan
+from app.services.routing import next_shipment_number, plan_route, save_route_plan, shipment_allocation_lock
 from app.ws.manager import ConnectionManager
 
 RISK_RANK = {"stocked_out": 3, "critical": 2, "watch": 1, "healthy": 0}
@@ -200,16 +200,7 @@ def _evaluate_sourcing_options(
 
 async def _next_shipment_sequence(session: AsyncSession) -> int:
     ids = (await session.execute(select(Shipment.id))).scalars().all()
-    max_num = 200
-    for sid in ids:
-        if sid.startswith("SHP-"):
-            try:
-                num = int(sid.split("-", 1)[1])
-                if num >= 200:
-                    max_num = max(max_num, num)
-            except ValueError:
-                pass
-    return max_num + 1
+    return next_shipment_number(ids, 200)
 
 
 async def _next_rec_sequence(session: AsyncSession) -> int:
@@ -225,6 +216,26 @@ async def _next_rec_sequence(session: AsyncSession) -> int:
 
 
 async def dispatch_restock_order(
+    session: AsyncSession,
+    rec_id: str,
+    override_qty: int | None = None,
+    override_source_id: str | None = None,
+    auto: bool = False,
+    simulator: Any | None = None,
+    ws_manager: ConnectionManager | None = None,
+    settings: Settings | None = None,
+) -> tuple[RestockRecommendation, Shipment]:
+    """Convert a recommendation under the single-process shipment write lock."""
+    resolved_settings = settings or get_settings()
+    async with shipment_allocation_lock(resolved_settings):
+        return await _dispatch_restock_order_locked(
+            session=session, rec_id=rec_id, override_qty=override_qty,
+            override_source_id=override_source_id, auto=auto, simulator=simulator,
+            ws_manager=ws_manager, settings=resolved_settings,
+        )
+
+
+async def _dispatch_restock_order_locked(
     session: AsyncSession,
     rec_id: str,
     override_qty: int | None = None,
@@ -309,8 +320,12 @@ async def dispatch_restock_order(
     seq = await _next_shipment_sequence(session)
     now = utc_now()
     shp_id = f"SHP-{seq}"
-    ord_id = f"ORD-{6000 + seq}"
-    prm_id = f"PRM-{6000 + seq}"
+    # Random suffixes avoid colliding with legacy numeric order/promise IDs.
+    # Preserve the familiar SHP-2xx identifier for the demo while keeping the
+    # existing table and API shape unchanged.
+    suffix = uuid.uuid4().hex[:10].upper()
+    ord_id = f"ORD-RST-{seq}-{suffix}"
+    prm_id = f"PRM-RST-{seq}-{suffix}"
     due_at = now + timedelta(minutes=eta_minutes + 30)
     eta = now + timedelta(minutes=eta_minutes)
     planned = await plan_route((start_lat, start_lng), (hub.lat, hub.lng), resolved_settings)

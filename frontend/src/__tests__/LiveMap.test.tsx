@@ -3,7 +3,7 @@ import { validateStyleMin } from '@maplibre/maplibre-gl-style-spec'
 import { describe, expect, it, vi } from 'vitest'
 import maplibregl from 'maplibre-gl'
 import LiveMap from '../components/LiveMap'
-import type { ShipmentSummary } from '../lib/types'
+import type { HubOut, ShipmentSummary } from '../lib/types'
 
 function makeShipment(id: string, routeProvider: ShipmentSummary['route_provider']): ShipmentSummary {
   return {
@@ -29,6 +29,8 @@ function makeShipment(id: string, routeProvider: ShipmentSummary['route_provider
   }
 }
 
+const hub: HubOut = { id: 'HUB-ECITY', name: 'Electronic City South Hub', region: 'Bengaluru South', lat: 12.8452, lng: 77.6602, worst_risk_tier: 'critical', at_risk_skus: 1, total_on_hand: 135 }
+
 describe('LiveMap route layers', () => {
   it('validates and populates separate road and fallback route layers', async () => {
     const addLayer = vi.spyOn(maplibregl.Map.prototype, 'addLayer')
@@ -41,6 +43,7 @@ describe('LiveMap route layers', () => {
           makeShipment('SHP-ROAD', 'osrm_road_estimate'),
           makeShipment('SHP-FALLBACK', 'straight_line_fallback'),
         ]}
+        hubs={[hub]}
         selectedId={null}
         focusRequest={null}
         resetViewSeq={0}
@@ -52,6 +55,9 @@ describe('LiveMap route layers', () => {
     await waitFor(() => {
       expect(screen.getAllByRole('button', { name: 'Delivery for Test customer' })).toHaveLength(2)
       expect(screen.getAllByLabelText('Delivery for Test customer')).toHaveLength(2)
+      expect(document.querySelectorAll('.map-truck-label')).toHaveLength(2)
+      expect(document.querySelector('.map-hub-label')).toHaveTextContent('Electronic City South Hub')
+      expect(screen.getByRole('button', { name: 'Warehouse Electronic City South Hub' })).toBeInTheDocument()
       expect(addLayer).toHaveBeenCalledTimes(3)
       expect(setData).toHaveBeenCalled()
     })
