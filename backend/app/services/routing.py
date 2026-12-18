@@ -24,6 +24,31 @@ logger = logging.getLogger(__name__)
 Point = tuple[float, float]  # latitude, longitude
 
 
+def decode_valhalla_shape(shape: str, precision: int = 6) -> list[Point]:
+    """Decode Valhalla's encoded polyline without adding a runtime dependency."""
+    points: list[Point] = []
+    index = latitude = longitude = 0
+    factor = 10 ** precision
+    while index < len(shape):
+        coordinates: list[int] = []
+        for _ in range(2):
+            result = shift = 0
+            while True:
+                if index >= len(shape):
+                    raise ValueError("Valhalla returned a truncated route shape")
+                value = ord(shape[index]) - 63
+                index += 1
+                result |= (value & 0x1F) << shift
+                shift += 5
+                if value < 0x20:
+                    break
+            coordinates.append(~(result >> 1) if result & 1 else result >> 1)
+        latitude += coordinates[0]
+        longitude += coordinates[1]
+        points.append((latitude / factor, longitude / factor))
+    return points
+
+
 def shipment_allocation_lock(settings: Settings) -> asyncio.Lock:
     """Serialize ID allocation in the intentionally single-process demo service."""
     lock = getattr(settings, "_papertrail_shipment_allocation_lock", None)
@@ -188,16 +213,21 @@ class OsrmRouter:
             return cached[1]
 
         request_started = time.monotonic()
-        try:
-            # A busy public service must not delay a phone connection or a new
-            # delivery indefinitely. Fall back explicitly after a bounded wait.
-            async with asyncio.timeout(self.settings.routing_wait_seconds):
-                route = await self._request_route(key[0], key[1])
-        except (TimeoutError, httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-            logger.warning("OSRM unavailable; using straight-line route: %s", exc)
-            return fallback
-        self._cache[key] = (request_started, route)
-        return route
+        for provider in ("osrm", "valhalla"):
+            try:
+                # Bound each external provider so a slow service cannot hold a
+                # phone connection open indefinitely.
+                async with asyncio.timeout(self.settings.routing_wait_seconds):
+                    if provider == "osrm":
+                        route = await self._request_route(key[0], key[1])
+                    else:
+                        route = await self._request_valhalla_route(key[0], key[1])
+                self._cache[key] = (request_started, route)
+                return route
+            except (TimeoutError, httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+                logger.warning("%s unavailable; trying next road provider: %s", provider, exc)
+        logger.warning("Road providers unavailable; using straight-line route")
+        return fallback
 
     async def _request_route(self, origin: Point, destination: Point) -> PlannedRoute:
         coordinates = f"{origin[1]},{origin[0]};{destination[1]},{destination[0]}"
@@ -229,6 +259,49 @@ class OsrmRouter:
         duration_seconds = float(raw["duration"])
         if not math.isfinite(distance_km) or not math.isfinite(duration_seconds) or distance_km < 0 or duration_seconds < 0:
             raise ValueError("OSRM returned invalid route metrics")
+        return PlannedRoute(
+            points=points,
+            distance_km=distance_km,
+            duration_seconds=duration_seconds,
+            provider="osrm_road_estimate",
+        )
+
+
+    async def _request_valhalla_route(self, origin: Point, destination: Point) -> PlannedRoute:
+        url = f"{self.settings.valhalla_base_url.rstrip('/')}/route"
+        payload = {
+            "locations": [
+                {"lat": origin[0], "lon": origin[1]},
+                {"lat": destination[0], "lon": destination[1]},
+            ],
+            "costing": "auto",
+            "units": "kilometers",
+            "shape_format": "polyline6",
+            "directions_options": {"units": "kilometers"},
+        }
+        async with self._rate_lock:
+            wait = self.settings.routing_min_interval_seconds - (time.monotonic() - self._last_request_monotonic)
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._last_request_monotonic = time.monotonic()
+            async with httpx.AsyncClient(timeout=self.settings.routing_timeout_seconds, transport=self._transport) as client:
+                response = await client.post(
+                    url,
+                    json=payload,
+                    headers={"User-Agent": "PaperTrail-hackathon-demo/1.0"},
+                )
+                response.raise_for_status()
+                data: dict[str, Any] = response.json()
+
+        legs = data.get("trip", {}).get("legs", [])
+        points = [point for leg in legs for point in decode_valhalla_shape(leg["shape"])]
+        if len(points) < 2:
+            raise ValueError("Valhalla returned fewer than two route points")
+        summary = data["trip"]["summary"]
+        distance_km = float(summary["length"])
+        duration_seconds = float(summary["time"])
+        if not math.isfinite(distance_km) or not math.isfinite(duration_seconds) or distance_km <= 0 or duration_seconds < 0:
+            raise ValueError("Valhalla returned invalid route metrics")
         return PlannedRoute(
             points=points,
             distance_km=distance_km,

@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     live_default_speed_kmh: float = 20.0
     routing_provider: str = "osrm"
     osrm_base_url: str = "https://router.project-osrm.org"
+    valhalla_base_url: str = "https://valhalla1.openstreetmap.de"
     routing_timeout_seconds: float = 3.0
     routing_min_interval_seconds: float = 1.0
     routing_wait_seconds: float = 4.0

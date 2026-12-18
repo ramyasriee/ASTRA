@@ -309,8 +309,18 @@ async def connect_phone(
         (live.destination_lat, live.destination_lng),
         settings,
     )
-    shipment.route = [[lat, lng] for lat, lng in planned.points]
-    await save_route_plan(session, shipment_id, planned)
+    if planned.provider == "osrm_road_estimate" or route_plan is None or route_plan.provider != "osrm_road_estimate":
+        shipment.route = [[lat, lng] for lat, lng in planned.points]
+        await save_route_plan(session, shipment_id, planned)
+    else:
+        # Keep a verified road if both providers are briefly unavailable;
+        # reconnecting must not downgrade it to a straight line.
+        planned = PlannedRoute(
+            points=[(float(point[0]), float(point[1])) for point in shipment.route],
+            distance_km=route_plan.distance_km,
+            duration_seconds=route_plan.duration_seconds,
+            provider=route_plan.provider,
+        )
     session.add(
         Event(
             event_id=str(uuid.uuid4()),
