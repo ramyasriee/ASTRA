@@ -5,7 +5,26 @@ import httpx
 import pytest
 
 from app.main import create_app
-from app.models.tables import Event, Promise, Shipment, ShipmentInventoryLink, ensure_utc
+from app.models.tables import Event, Order, Promise, Shipment, ShipmentInventoryLink, ensure_utc
+from app.services.supplier_scorecard import _supplier_shipments
+
+
+@pytest.mark.asyncio
+async def test_supplier_shipment_filter_compiles_for_postgres_without_invalid_is_not():
+    from sqlalchemy.dialects import postgresql
+
+    class StatementCapture:
+        statement = None
+
+        async def execute(self, statement):
+            self.statement = statement
+            raise RuntimeError("statement captured")
+
+    session = StatementCapture()
+    with pytest.raises(RuntimeError, match="statement captured"):
+        await _supplier_shipments(session)
+    sql = str(session.statement.compile(dialect=postgresql.dialect()))
+    assert "shipment_kind IS NOT %" not in sql
 
 
 @pytest.mark.asyncio
@@ -73,14 +92,15 @@ async def test_supplier_scorecard_on_time_rate_and_delay_free_component(tmp_path
                 session.add(Event(event_id=str(uuid.uuid4()), shipment_id=shipment_id, type="dispatched", payload={}, occurred_at=due_at - timedelta(hours=1), received_at=due_at - timedelta(hours=1)))
                 if index == 1:
                     session.add(Event(event_id=str(uuid.uuid4()), shipment_id=shipment_id, type="eta_delayed", payload={}, occurred_at=due_at - timedelta(minutes=10), received_at=due_at - timedelta(minutes=10)))
-                session.add(Event(event_id=str(uuid.uuid4()), shipment_id=shipment_id, type="delivered", payload={"delivered": True}, occurred_at=due_at, received_at=due_at))
+                delivered_at = due_at + timedelta(seconds=30 if index == 0 else 0 if index == 1 else 90)
+                session.add(Event(event_id=str(uuid.uuid4()), shipment_id=shipment_id, type="delivered", payload={"delivered": True}, occurred_at=delivered_at, received_at=delivered_at))
             await session.commit()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             card = (await client.get("/api/suppliers/SUP-01/scorecard")).json()
             assert card["completed_deliveries"] == 3
-            assert card["on_time_delivery_pct"] == 100.0
+            assert card["on_time_delivery_pct"] == 66.7
             assert card["deliveries_without_delay_pct"] == 66.7
-            assert card["score"] == 93.3
+            assert card["score"] == 66.7
 
             listing = await client.get("/api/suppliers/scorecards")
             assert listing.status_code == 200

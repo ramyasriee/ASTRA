@@ -10,7 +10,7 @@ Built for **EXCEPTIONS 2026 — Path 4: The Dunder Mifflin Supply Chain Disaster
 ---
 
 ## Problem Statement
-Paper shipments go dark, suppliers stall, and customer demand surges. PaperTrail links real-time Checkpoint 1 telemetry directly to regional hub inventory levels in Checkpoint 2—predicting stockouts before they occur, scoring **Supplier Reorders** vs. **Inter-Hub Lateral Transfers**, and dispatching live replenishment trucks back onto the map.
+Paper shipments go dark, suppliers stall, and customer demand surges. PaperTrail links real-time Checkpoint 1 telemetry directly to regional hub inventory levels in Checkpoint 2—predicting stockouts before they occur, comparing **Supplier Reorders** with **Inter-Hub Lateral Transfers**, and dispatching live replenishment trucks back onto the map. Checkpoint 3 adds transparent supplier scorecards based on completed-delivery evidence while keeping historical performance separate from current dispatch risk.
 
 ## Key Features
 - **Append-only `events` table** (`UUID` unique, `JSONB` on Postgres / `JSON` on SQLite) as the single source of truth; `shipments` and `promises` hold projected current state.
@@ -20,7 +20,9 @@ Paper shipments go dark, suppliers stall, and customer demand surges. PaperTrail
 - **OSRM road routes with explicit fallback:** Seeded/reset shipments, restock dispatches, new shipments, and phone connections request road geometry and estimated driving duration once, cached for an hour. An additive startup backfill upgrades existing simulated, undelivered routes without a demo reset or changing phone coordinates, promises, or inventory. Live GPS projects onto its planned geometry offline to calculate remaining road distance. Off-route phones and routing failures are explicitly labeled as straight-line estimates; there is no live traffic feed.
 - **Data Science Shortage Predictor (`NumPy`):** Holt double exponential smoothing + variance-based dynamic safety stock ($z \cdot \sigma \cdot \sqrt{L}$) blended with risk-weighted CP1 inbound ETAs (`on_time=1.0`, `at_risk=0.65`, `silent=0.25 + 12h penalty`) producing `P50`/`P90` depletion curves, runway hours, and `stockout_probability`.
 - **Hybrid Autonomous Restock Agent (`Observe → Predict → Optimize → Act`):** Evaluates supplier reorders (`SUP-01`–`SUP-05`, penalized by delays/outages) vs. surplus peer-hub transfers, logs structured tool-use traces, supports **Approve & Dispatch** (spawning live `SHP-2xx` trucks onto the map) plus an **Autopilot** guardrail toggle, and optionally enriches rationales / **"Ask Ops Agent"** briefings via `GEMINI_API_KEY` or `OPENAI_API_KEY` with zero-key deterministic fallback.
-- **Transparent supplier scorecards:** Completed supplier deliveries are compared with their promised times to produce an observed demo score (80% on-time rate + 20% deliveries without a recorded delay incident). Scorecards include lateness, lead time, delay/silence evidence, and phone/simulated/unrecorded telemetry labels; hub transfers are excluded. Historical scores remain separate from the live dispatch-reliability heuristic, and suppliers with no completed deliveries do not receive a fabricated score.
+- **Transparent supplier scorecards:** Completed supplier deliveries are compared with their promised times to produce an observed demo score (80% on-time rate + 20% deliveries without a recorded delay incident). Scorecards include lateness, lead time, delay/silence evidence, and phone/simulated/unrecorded telemetry labels; hub transfers are excluded. Historical scores remain separate from the live dispatch-reliability heuristic, and suppliers with no completed deliveries do not receive a fabricated score. The analysis is read-only and does not change restock source selection.
+- **Clear restock sourcing and delivery tracking:** Each recommendation explains the shortage, compares available supplier and donor-hub options by cost, travel time, and current reliability, and records the reasoning in agent activity. Approval or Autopilot creates a tracked replenishment shipment; its existing `Restock` or `Transfer` drawer shows delivery progress, and delivery credits the destination inventory exactly once.
+- **UTC timestamps with IST display:** API and database timestamps remain ISO/UTC. Shared frontend formatters display dates and times using `Asia/Kolkata` (IST), including shipment events, delivery evidence, and agent activity.
 - **Two-Mode Control Room UI:** Cream paper + manila-folder UI pairing **Dispatch & Map** (MapLibre GL with truck & hub health pins, Chaos Controls) with **Inventory & Agent** (Hub × SKU risk matrix, SVG `P50`/`P90` forecast chart, Restock Queue, Agent traces, and Ask Ops Agent).
 - **Real phone GPS + transparent demo data:** Create a shipment in the control room, open its `/driver/{shipment_id}` link on a phone, and stream actual browser GPS. Phone-owned shipments are excluded from simulated GPS and labeled `LIVE GPS`; unassigned trucks remain labeled `DEMO SIM`.
 
@@ -40,6 +42,8 @@ flowchart LR
     DB --> Pred["NumPy Shortage Predictor<br/>(Holt smoothing + P50/P90 + inbound risk)"]
     Pred --> Agent["Hybrid Restock Agent<br/>(Suppliers vs Hub Transfers + Optional LLM)"]
     Agent -->|Approve / Autopilot| Sim
+    DB --> Score["Supplier Scorecards<br/>(completed-delivery evidence + observed scores)"]
+    Score --> UI
     Ing & Pred & Agent --> WS["WebSocket Manager<br/>(/ws/live: state_sync, shipment_updated, inventory_updated)"]
     WS --> UI["React + Vite + Tailwind + MapLibre GL<br/>Tab 1: Dispatch & Map · Tab 2: Inventory & Agent"]
 ```
@@ -57,9 +61,9 @@ flowchart LR
 ```text
 ├── backend/
 │   ├── app/
-│   │   ├── api/routes.py            # CP1 + CP2 FastAPI HTTP endpoints
-│   │   ├── models/tables.py         # CP1 + additive CP2 SQLAlchemy ORM
-│   │   ├── models/schemas.py        # Pydantic contracts for shipments, forecasts & agent
+│   │   ├── api/routes.py            # FastAPI shipment, inventory, restock & scorecard endpoints
+│   │   ├── models/tables.py         # Additive SQLAlchemy ORM across all three checkpoints
+│   │   ├── models/schemas.py        # Pydantic contracts for shipments, forecasts, agent & scorecards
 │   │   ├── services/ingestion.py    # Idempotent ingestion, inventory crediting, silence timer
 │   │   ├── services/live_tracking.py# Shipment creation, phone ownership, real GPS ETA
 │   │   ├── services/routing.py     # OSRM client, cache, fallback & route projection
@@ -88,7 +92,8 @@ flowchart LR
 │   ├── src/
 │   │   ├── __tests__/               # Vitest + React Testing Library specs
 │   │   ├── components/              # HeaderKPI, LiveMap, ShipmentList, ShipmentDrawer, ChaosPanel,
-│   │   │                            # InventoryPredictorView, ForecastChart, RestockAgentPanel
+│   │   │                            # InventoryPredictorView, ForecastChart, RestockAgentPanel,
+│   │   │                            # SupplierScorecards + detailed delivery-evidence dialog
 │   │   ├── hooks/                   # useLiveShipments (WS state_sync + shipment_updated + inventory_updated)
 │   │   ├── lib/                     # API/WS URL derivation, types, status metadata, IST formatters
 │   │   ├── pages/                   # DashboardPage + DriverPage (real phone GPS)
@@ -196,7 +201,7 @@ npm run build
 
 ## Real Phone GPS Demo
 
-This branch adds real phone telemetry without replacing the existing demo simulator. **Coordinates, timestamps, accuracy, and stationary time come from the phone.** OSRM supplies road geometry and estimated driving duration when a shipment is created or a phone connects. The planned road route is cached; subsequent GPS fixes are projected onto it offline. If the phone is off-route or OSRM fails, the event explicitly reports a straight-line estimate. This is **not live traffic** and does not automatically reroute on every GPS ping. Unassigned shipments continue using the simulator and are labeled `DEMO SIM`.
+Real phone telemetry works alongside the existing demo simulator. **Coordinates, timestamps, accuracy, and stationary time come from the phone.** OSRM supplies road geometry and estimated driving duration when a shipment is created or a phone connects. The planned road route is cached; subsequent GPS fixes are projected onto it offline. If the phone is off-route or OSRM fails, the event explicitly reports a straight-line estimate. This is **not live traffic** and does not automatically reroute on every GPS ping. Unassigned shipments continue using the simulator and are labeled `DEMO SIM`.
 
 1. Open the control room and click **New Shipment**.
 2. Choose a customer, supplier origin, stocked destination hub/SKU, quantity, coordinates, and promised time. The API creates the existing `Order → Promise → Shipment → ShipmentInventoryLink` records.
@@ -215,14 +220,15 @@ For local phone testing, run the backend with `--host 0.0.0.0`, set `VITE_API_UR
 
 ---
 
-## End-to-End Demo Walkthrough (CP1 + CP2)
+## End-to-End Demo Walkthrough (CP1 + CP2 + CP3)
 
 1. **Live Truck Movement & Hub Pins (CP1 + CP2):** Open `http://localhost:5173`. Trucks drive across Bengaluru & Karnataka while bordered `HUB` pins display each regional hub's stock health.
 2. **Delay Truck → Instant Stockout Prediction:** Select `SHP-101` in **Chaos Controls** and click **Delay Truck**. `SHP-101` stamps `AT RISK` (`+90m`), **Promises on Track %** drops, and the **Inventory & Agent** tab badge immediately alerts on `HUB-ECITY` (`SKU-COPY-20` jumps to `CRITICAL` with a `P50`/`P90` forecast deficit and a ranked restock recommendation).
-3. **Approve & Dispatch Closed Loop:** Switch to **Inventory & Agent**, inspect the 48h SVG depletion curve, and click **Approve & Dispatch** on the `RST-*` recommendation. A live `SHP-201` (`Restock` or `Transfer`) truck immediately spawns on the MapLibre map and drives to `HUB-ECITY`, crediting stock upon delivery.
-4. **Silence, Recovery, Demand Surge & Supplier Outage:** Click **Silence Truck** (wait `15s` for `SILENT`), then **Resume Truck** to restore telemetry; toggle **Surge 3x** or click a supplier badge (`SUP-01`) to simulate a mill outage and watch the Hybrid Restock Agent reroute via alternate suppliers or lateral hub transfers.
-5. **Autopilot & Ask Ops Agent:** Toggle **Autopilot Guardrail** (capped by Max Spend) for hands-free critical dispatching, or ask *"What if Mysuru mill goes offline?"* in **Ask Ops Agent**.
-6. **Reset Demo:** Click **Reset Demo**, review the confirmation, and reset CP1 shipments (`15` on-time, `100.0%`), seeded CP2 inventory, forecasts, supplier outages, and restock queues. Custom hubs and their inventory/demand history are preserved.
+3. **Compare Sources & Approve Dispatch:** Switch to **Inventory & Agent**, inspect the 48h SVG depletion curve, and review the restock rationale. Choose a supplier reorder or donor-hub transfer, compare cost, travel time, and current dispatch reliability, then click **Approve restock**. A live `SHP-2xx` (`Restock` or `Transfer`) truck appears on the map; follow it in the shipment drawer and use **View delivery** in recent restocks. On delivery, the destination is credited exactly once.
+4. **Inspect Supplier Evidence (CP3):** Open **Supplier scorecards** in **Inventory & Agent**. Compare observed scores, completed deliveries, on-time rates, delay/silence incidents, and current risk. Select **View scorecard** for the latest delivery evidence and telemetry provenance. Hub transfers do not count as supplier deliveries; a missing score means no completed supplier history, not zero performance.
+5. **Silence, Recovery, Demand Surge & Supplier Outage:** Click **Silence Truck** (wait `15s` for `SILENT`), then **Resume Truck** to restore telemetry. Toggle **Surge 3x**, or use **Demo: make unavailable** beside a supplier to test rerouting through alternate suppliers or lateral hub transfers. Current outages and delayed shipments update separately from historical scores.
+6. **Autopilot & Ask Ops Agent:** Toggle **Autopilot Guardrail** (capped by Max Spend) for hands-free critical dispatching, or ask *"What if Mysuru mill goes offline?"* in **Ask Ops Agent**.
+7. **Reset Demo:** Click **Reset Demo**, review the confirmation, and reset CP1 shipments (`15` on-time, `100.0%`), seeded CP2 inventory, forecasts, supplier outages, and restock queues. Supplier evidence then reflects the restored seeded shipment history. Custom hubs and their inventory/demand history are preserved.
 
 ---
 

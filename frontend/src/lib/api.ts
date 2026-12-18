@@ -137,7 +137,7 @@ export function updateSimulatorSpeed(speed: number): Promise<{ speed: number }> 
 }
 
 export function fetchSupplierScorecards(): Promise<SupplierScorecardListResponse> {
-  return requestJson<SupplierScorecardListResponse>('/api/suppliers/scorecards')
+  return requestJson<SupplierScorecardListResponse>('/api/suppliers/scorecards', { cache: 'no-store' })
 }
 
 export function fetchInventoryDashboard(): Promise<InventoryDashboardResponse> {

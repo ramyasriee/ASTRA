@@ -68,7 +68,7 @@ async def _supplier_shipments(session: AsyncSession) -> list[Shipment]:
         select(Shipment)
         .options(joinedload(Shipment.order).joinedload(Order.promise))
         .outerjoin(ShipmentInventoryLink, ShipmentInventoryLink.shipment_id == Shipment.id)
-        .where(ShipmentInventoryLink.shipment_kind.is_not("hub_transfer"))
+        .where((ShipmentInventoryLink.shipment_kind.is_(None)) | (ShipmentInventoryLink.shipment_kind != "hub_transfer"))
         .order_by(Shipment.id)
     )
     return (await session.execute(stmt)).unique().scalars().all()
@@ -109,7 +109,7 @@ async def build_supplier_scorecards(session: AsyncSession, supplier_id: str | No
         if due_at is None or delivered_at is None:
             continue
         lateness = max(0.0, _minutes(due_at, delivered_at))
-        is_on_time = delivered_at <= due_at
+        is_on_time = lateness <= 1.0
         has_delay = any(event.type == "eta_delayed" for event in history)
         evidence.delivery_count += 1
         evidence.on_time_count += int(is_on_time)
