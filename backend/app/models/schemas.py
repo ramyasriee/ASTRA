@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class EventIn(BaseModel):
@@ -212,6 +212,74 @@ class SupplierScorecardListResponse(BaseModel):
     suppliers: list[SupplierScorecardOut]
     methodology: str
     includes_demo_data: bool
+
+
+class ExceptionActivityOut(BaseModel):
+    id: int
+    type: str
+    note: str | None
+    assignee: str | None
+    from_status: str | None
+    to_status: str | None
+    created_at: datetime
+
+
+class ExceptionCaseOut(BaseModel):
+    id: str
+    kind: Literal["shipment", "inventory", "supplier"]
+    subject_id: str
+    title: str
+    summary: str
+    evidence: dict[str, Any]
+    severity: Literal["critical", "high", "medium"]
+    status: Literal["open", "in_progress", "resolved"]
+    assignee: str | None
+    version: int
+    signal_active: bool
+    first_seen_at: datetime
+    last_signal_at: datetime
+    signal_cleared_at: datetime | None
+    updated_at: datetime
+    resolved_at: datetime | None
+    shipment_id: str | None = None
+    hub_id: str | None = None
+    sku_id: str | None = None
+    supplier_id: str | None = None
+    activities: list[ExceptionActivityOut]
+
+
+class ExceptionSummary(BaseModel):
+    open: int
+    in_progress: int
+    resolved: int
+    critical: int
+
+
+class ExceptionListResponse(BaseModel):
+    exceptions: list[ExceptionCaseOut]
+    summary: ExceptionSummary
+    generated_at: datetime
+
+
+class ExceptionUpdateRequest(BaseModel):
+    expected_version: int = Field(..., ge=1)
+    status: Literal["open", "in_progress", "resolved"] | None = None
+    assignee: str | None = Field(default=None, min_length=2, max_length=80)
+    note: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_decision(self):
+        if self.status is None and self.assignee is None and self.note is None:
+            raise ValueError("Provide a status, assignee, or note")
+        if self.status is not None and self.status != "in_progress" and not (self.note or "").strip():
+            raise ValueError("A note is required when resolving, reopening, or returning a case to the queue")
+        if self.assignee is not None and not self.assignee.strip():
+            raise ValueError("Assignee cannot be blank")
+        if self.assignee is not None:
+            self.assignee = self.assignee.strip()
+        if self.note is not None:
+            self.note = self.note.strip() or None
+        return self
 
 
 class ForecastPoint(BaseModel):

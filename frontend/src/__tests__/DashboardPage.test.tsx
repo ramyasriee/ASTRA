@@ -110,6 +110,29 @@ describe('DashboardPage delivery workspace', () => {
     await waitFor(() => expect(fetchMock.mock.calls.filter((call) => String(call[0]).endsWith('/api/shipments')).length).toBeGreaterThan(before))
   })
 
+  it('opens the exception workspace and follows a case back to delivery evidence', async () => {
+    const user = userEvent.setup()
+    const exception = {
+      id: 'EXC-SHIPMENT-SHP-101', kind: 'shipment', subject_id: 'SHP-101', title: 'Koramangala Tech Press: delivery at risk', summary: 'SHP-101 may miss its promised arrival.', evidence: { Shipment: 'SHP-101' },
+      severity: 'high', status: 'open', assignee: null, version: 1, signal_active: true, first_seen_at: NOW_ISO, last_signal_at: NOW_ISO, signal_cleared_at: null, updated_at: NOW_ISO, resolved_at: null,
+      shipment_id: 'SHP-101', hub_id: null, sku_id: null, supplier_id: null, activities: [],
+    }
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/api/shipments')) return new Response(JSON.stringify(INITIAL_DASHBOARD), { status: 200 })
+      if (url.endsWith('/api/shipments/SHP-101')) return new Response(JSON.stringify(DETAIL_101), { status: 200 })
+      if (url.startsWith('http://localhost:8000/api/exceptions')) return new Response(JSON.stringify({ exceptions: [exception], summary: { open: 1, in_progress: 0, resolved: 0, critical: 0 }, generated_at: NOW_ISO }), { status: 200 })
+      return new Response('Not Found', { status: 404 })
+    })
+    render(<DashboardPage />)
+    await user.click(await screen.findByRole('tab', { name: /Exceptions/ }))
+    expect(await screen.findByRole('heading', { name: 'Exception resolution' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /Exceptions/ })).toHaveTextContent('1')
+    await user.click(screen.getByRole('button', { name: 'View delivery evidence' }))
+    expect(await screen.findByText('Delivery journey')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Deliveries' })).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('shows a useful connection message without a server error dump', async () => {
     fetchMock.mockImplementationOnce(async () => new Response('Server down', { status: 500 }))
     render(<DashboardPage />)

@@ -194,6 +194,57 @@ export interface SupplierScorecardListResponse {
   includes_demo_data: boolean
 }
 
+export type ExceptionKind = 'shipment' | 'inventory' | 'supplier'
+export type ExceptionStatus = 'open' | 'in_progress' | 'resolved'
+export type ExceptionSeverity = 'critical' | 'high' | 'medium'
+
+export interface ExceptionActivity {
+  id: number
+  type: string
+  note: string | null
+  assignee: string | null
+  from_status: ExceptionStatus | null
+  to_status: ExceptionStatus | null
+  created_at: string
+}
+
+export interface ExceptionCase {
+  id: string
+  kind: ExceptionKind
+  subject_id: string
+  title: string
+  summary: string
+  evidence: Record<string, string | number | string[]>
+  severity: ExceptionSeverity
+  status: ExceptionStatus
+  assignee: string | null
+  version: number
+  signal_active: boolean
+  first_seen_at: string
+  last_signal_at: string
+  signal_cleared_at: string | null
+  updated_at: string
+  resolved_at: string | null
+  shipment_id: string | null
+  hub_id: string | null
+  sku_id: string | null
+  supplier_id: string | null
+  activities: ExceptionActivity[]
+}
+
+export interface ExceptionListResponse {
+  exceptions: ExceptionCase[]
+  summary: { open: number; in_progress: number; resolved: number; critical: number }
+  generated_at: string
+}
+
+export interface ExceptionUpdateRequest {
+  expected_version: number
+  status?: ExceptionStatus
+  assignee?: string
+  note?: string
+}
+
 export interface ForecastPoint {
   hour_offset: number
   label: string

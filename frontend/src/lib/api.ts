@@ -1,6 +1,12 @@
 import type {
   AskAgentResponse,
   DashboardResponse,
+  ExceptionCase,
+  ExceptionKind,
+  ExceptionListResponse,
+  ExceptionSeverity,
+  ExceptionStatus,
+  ExceptionUpdateRequest,
   HubCreateRequest,
   HubOut,
   HubUpdateRequest,
@@ -149,6 +155,19 @@ export function updateSimulatorSpeed(speed: number): Promise<{ speed: number }> 
 
 export function fetchSupplierScorecards(): Promise<SupplierScorecardListResponse> {
   return requestJson<SupplierScorecardListResponse>('/api/suppliers/scorecards', { cache: 'no-store' })
+}
+
+export function fetchExceptions(filters: { includeResolved?: boolean; kind?: ExceptionKind; severity?: ExceptionSeverity; status?: ExceptionStatus } = {}, signal?: AbortSignal): Promise<ExceptionListResponse> {
+  const params = new URLSearchParams()
+  if (filters.includeResolved) params.set('include_resolved', 'true')
+  if (filters.kind) params.set('kind', filters.kind)
+  if (filters.severity) params.set('severity', filters.severity)
+  if (filters.status) params.set('status', filters.status)
+  return requestJson<ExceptionListResponse>(`/api/exceptions${params.size ? `?${params}` : ''}`, { signal })
+}
+
+export function updateException(id: string, body: ExceptionUpdateRequest): Promise<ExceptionCase> {
+  return requestJson<ExceptionCase>(`/api/exceptions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) })
 }
 
 export function fetchInventoryDashboard(): Promise<InventoryDashboardResponse> {

@@ -5,6 +5,7 @@ import { ChaosPanel } from '../components/ChaosPanel'
 import { CreateShipmentDialog } from '../components/CreateShipmentDialog'
 import { type ControlRoomTab, HeaderKPI } from '../components/HeaderKPI'
 const InventoryPredictorView = lazy(() => import('../components/InventoryPredictorView').then((module) => ({ default: module.InventoryPredictorView })))
+const ExceptionCenter = lazy(() => import('../components/ExceptionCenter').then((module) => ({ default: module.ExceptionCenter })))
 import type { MapFocusRequest } from '../components/LiveMap'
 const LiveMap = lazy(() => import('../components/LiveMap'))
 import { ManageHubsDialog } from '../components/ManageHubsDialog'
@@ -33,7 +34,7 @@ import {
   updateSimulatorSpeed,
 } from '../lib/api'
 import { STATUS_META } from '../lib/statusMeta'
-import type { AskAgentResponse, HubCreateRequest, HubUpdateRequest, ShipmentCreateRequest, ShipmentSummary } from '../lib/types'
+import type { AskAgentResponse, ExceptionListResponse, HubCreateRequest, HubUpdateRequest, ShipmentCreateRequest, ShipmentSummary } from '../lib/types'
 
 function findExactOrUniqueMatch(shipments: ShipmentSummary[], query: string): ShipmentSummary | null {
   const q = query.trim().toLowerCase()
@@ -72,6 +73,7 @@ export function DashboardPage() {
     refreshFullState,
   } = useLiveShipments()
   const [activeTab, setActiveTab] = useState<ControlRoomTab>('dispatch')
+  const [exceptionCount, setExceptionCount] = useState(0)
   const [selectedInventoryId, setSelectedInventoryId] = useState<string | null>(null)
   const [hubFilter, setHubFilter] = useState<string>('all')
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -250,6 +252,7 @@ export function DashboardPage() {
     if (!window.confirm('Reset the demo deliveries, restocks, and starting stock? Your added warehouses and their history will be kept.')) return
     void runAction('Demo reset. Your added warehouses were kept.', async () => {
       await chaosReset()
+      setExceptionCount(0)
       await refreshFullState()
       setChaosTargetId('SHP-101')
       setFocusedId(null)
@@ -336,6 +339,10 @@ export function DashboardPage() {
     handleSelectShipment(shipmentId)
   }
 
+  const handleExceptionSummary = (summary: ExceptionListResponse['summary']) => {
+    setExceptionCount(summary.open + summary.in_progress)
+  }
+
   const wideScreen = useMediaQuery('(min-width: 1280px)')
   const detailId = detailsOpen ? selectedId : null
   const visibleDetailId = detailId
@@ -353,6 +360,7 @@ export function DashboardPage() {
       <HeaderKPI
         kpis={kpis}
         inventoryKpis={inventory?.kpis ?? null}
+        openExceptions={exceptionCount}
         autopilotEnabled={inventory?.autopilot.autopilot_enabled ?? false}
         activeTab={activeTab}
         onTabChange={setActiveTab}
@@ -380,8 +388,8 @@ export function DashboardPage() {
             <ShipmentDrawer shipmentId={visibleDetailId} liveShipment={liveSelectedShipment} linkedInventoryItem={linkedInventoryItem} auditTick={detailId ? (auditTickByShipment[detailId] ?? 0) : 0} onInspectHubInventory={handleInspectHubInventory} onReleasePhone={handleReleasePhone} onClose={closeDetails} />
           </div>
         </div>
-      </main> : <Suspense fallback={<div className="flex flex-1 items-center justify-center p-12 text-sm text-[var(--muted)]">Loading stock overview…</div>}>
-        <InventoryPredictorView inventory={inventory} selectedItemId={selectedInventoryId} onSelectItem={setSelectedInventoryId} hubFilter={hubFilter} onHubFilterChange={setHubFilter} busy={busy} onRunAgent={handleRunAgent} onApproveRestock={handleApproveRestock} onDismissRestock={handleDismissRestock} onToggleAutopilot={handleToggleAutopilot} onDemandSurge={handleDemandSurge} onSupplierOutage={handleSupplierOutage} deliveryHistoryKey={deliveryHistoryKey} onAskAgent={handleAskAgent} onOpenShipment={handleOpenShipmentFromAgent} />
+      </main> : <Suspense fallback={<div className="flex flex-1 items-center justify-center p-12 text-sm text-[var(--muted)]">Loading workspace…</div>}>
+        {activeTab === 'inventory' ? <InventoryPredictorView inventory={inventory} selectedItemId={selectedInventoryId} onSelectItem={setSelectedInventoryId} hubFilter={hubFilter} onHubFilterChange={setHubFilter} busy={busy} onRunAgent={handleRunAgent} onApproveRestock={handleApproveRestock} onDismissRestock={handleDismissRestock} onToggleAutopilot={handleToggleAutopilot} onDemandSurge={handleDemandSurge} onSupplierOutage={handleSupplierOutage} deliveryHistoryKey={deliveryHistoryKey} onAskAgent={handleAskAgent} onOpenShipment={handleOpenShipmentFromAgent} /> : <ExceptionCenter onChanged={handleExceptionSummary} onOpenShipment={handleOpenShipmentFromAgent} onOpenInventory={handleInspectHubInventory} />}
       </Suspense>}
       </div>
 

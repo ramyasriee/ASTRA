@@ -1,13 +1,14 @@
-import { Boxes, Building2, Map, PackagePlus, Radio, Smartphone, Wifi } from 'lucide-react'
+import { Boxes, Building2, ClipboardCheck, Map, PackagePlus, Radio, Smartphone, Wifi } from 'lucide-react'
 import { BrandMark } from './BrandMark'
 import { formatTime } from '../lib/format'
 import type { ConnectionState, DashboardKPIs, InventoryKPIs } from '../lib/types'
 
-export type ControlRoomTab = 'dispatch' | 'inventory'
+export type ControlRoomTab = 'dispatch' | 'inventory' | 'exceptions'
 
 interface HeaderKPIProps {
   kpis: DashboardKPIs
   inventoryKpis?: InventoryKPIs | null
+  openExceptions?: number
   autopilotEnabled?: boolean
   activeTab?: ControlRoomTab
   onTabChange?: (tab: ControlRoomTab) => void
@@ -22,6 +23,7 @@ interface HeaderKPIProps {
 export function HeaderKPI({
   kpis,
   inventoryKpis,
+  openExceptions = 0,
   autopilotEnabled = false,
   activeTab = 'dispatch',
   onTabChange,
@@ -35,8 +37,10 @@ export function HeaderKPI({
   const needsAttention = kpis.at_risk + kpis.silent
   const pendingRestocks = inventoryKpis?.pending_restocks ?? 0
   const dispatch = activeTab === 'dispatch'
-  const headlineValue = dispatch ? `${kpis.promises_on_track_pct.toFixed(0)}%` : inventoryKpis?.total_skus_tracked ?? '—'
-  const secondaryValue = dispatch ? kpis.on_time + kpis.at_risk + kpis.silent : pendingRestocks
+  const exceptions = activeTab === 'exceptions'
+  const headlineValue = dispatch ? `${kpis.promises_on_track_pct.toFixed(0)}%` : exceptions ? openExceptions : inventoryKpis?.total_skus_tracked ?? '—'
+  const secondaryValue = dispatch ? kpis.on_time + kpis.at_risk + kpis.silent : exceptions ? kpis.at_risk + kpis.silent : pendingRestocks
+  const workspaceTitle = dispatch ? 'Shipment tracking' : exceptions ? 'Exception resolution' : 'Inventory monitoring'
   return (
     <header className="app-header">
       <div className="header-main">
@@ -57,6 +61,10 @@ export function HeaderKPI({
             {pendingRestocks > 0 ? <span className="tab-count">{pendingRestocks}</span> : null}
             {autopilotEnabled ? <span className="autopilot-note">Auto</span> : null}
           </button>
+          <button type="button" role="tab" aria-selected={activeTab === 'exceptions'} className="view-tab" onClick={() => onTabChange?.('exceptions')}>
+            <ClipboardCheck className="h-4 w-4" aria-hidden="true" /> Exceptions
+            {openExceptions > 0 ? <span className="tab-count">{openExceptions}</span> : null}
+          </button>
         </nav>
         <div className="header-actions ml-auto flex items-center gap-2">
           {onManageHubs ? <button type="button" className="secondary-button" onClick={onManageHubs}><Building2 className="h-4 w-4" aria-hidden="true" /> Warehouses</button> : null}
@@ -64,17 +72,17 @@ export function HeaderKPI({
         </div>
       </div>
 
-      <div className={`workspace-heading ${dispatch ? 'is-dispatch' : 'is-inventory'}`}>
+      <div className={`workspace-heading ${dispatch ? 'is-dispatch' : exceptions ? 'is-exceptions' : 'is-inventory'}`}>
         <div className="heading-copy">
-          <p className="heading-kicker"><span aria-hidden="true" />{dispatch ? 'Real-time shipment visibility' : 'Predictive stock intelligence'}</p>
-          <h1 className="display-title" aria-label={dispatch ? 'Shipment tracking' : 'Inventory monitoring'}>
-            <span>{dispatch ? 'SHIPMENT' : 'INVENTORY'}</span>
-            <span>{dispatch ? 'TRACKING' : 'MONITORING'}</span>
+          <p className="heading-kicker"><span aria-hidden="true" />{dispatch ? 'Real-time shipment visibility' : exceptions ? 'Evidence, ownership, and decisions' : 'Predictive stock intelligence'}</p>
+          <h1 className="display-title" aria-label={workspaceTitle}>
+            <span>{dispatch ? 'SHIPMENT' : exceptions ? 'EXCEPTION' : 'INVENTORY'}</span>
+            <span>{dispatch ? 'TRACKING' : exceptions ? 'RESOLUTION' : 'MONITORING'}</span>
           </h1>
         </div>
         <div className="heading-stats" aria-label="Workspace highlights">
-          <div className="headline-stat"><strong>{headlineValue}{dispatch ? '' : <small> SKUs</small>}</strong><span>{dispatch ? `${kpis.promises_on_track_pct.toFixed(0)}% on track` : 'Products in view'}</span></div>
-          <div className="headline-stat"><strong>{secondaryValue}</strong><span>{dispatch ? 'Active shipments' : 'Restocks to review'}</span></div>
+          <div className="headline-stat"><strong>{headlineValue}{dispatch || exceptions ? '' : <small> SKUs</small>}</strong><span>{dispatch ? `${kpis.promises_on_track_pct.toFixed(0)}% on track` : exceptions ? 'Cases needing action' : 'Products in view'}</span></div>
+          <div className="headline-stat"><strong>{secondaryValue}</strong><span>{dispatch ? 'Active shipments' : exceptions ? 'Delivery signals' : 'Restocks to review'}</span></div>
         </div>
       </div>
 
