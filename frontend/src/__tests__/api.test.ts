@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { deriveWsUrl, resolveApiBaseUrl, triggerRestockAgent } from '../lib/api'
+import { deriveWsUrl, fetchExceptions, resolveApiBaseUrl, triggerRestockAgent } from '../lib/api'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -47,6 +47,29 @@ describe('restock agent request', () => {
 
     const result = triggerRestockAgent()
     const assertion = expect(result).resolves.toMatchObject({ action: 'agent_run', run_id: 'RUN-1' })
+    void assertion.catch(() => undefined)
+    await vi.advanceTimersByTimeAsync(22000)
+    await assertion
+  })
+
+  it('allows an exception scan to finish beyond the former 20-second timeout', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
+      setTimeout(() => {
+        if (init?.signal?.aborted) {
+          reject(new DOMException('The request timed out.', 'AbortError'))
+          return
+        }
+        resolve(new Response(JSON.stringify({
+          exceptions: [],
+          summary: { open: 0, in_progress: 0, resolved: 0, critical: 0 },
+          generated_at: '2026-12-18T06:45:00Z',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+      }, 22000)
+    })))
+
+    const result = fetchExceptions({ includeResolved: true })
+    const assertion = expect(result).resolves.toMatchObject({ exceptions: [] })
     void assertion.catch(() => undefined)
     await vi.advanceTimersByTimeAsync(22000)
     await assertion

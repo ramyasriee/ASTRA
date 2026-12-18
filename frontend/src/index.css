@@ -304,6 +304,7 @@ input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
   .header-actions .primary-button { margin-left: 0; }
   .workspace-heading { display: block; margin-top: 24px; padding-bottom: 14px; }
   .display-title { font-size: clamp(62px, 20vw, 92px); line-height: .8; }
+  .is-exceptions .display-title { font-size: clamp(50px, 16vw, 78px); }
   .display-title > span:last-child { align-self: flex-start; }
   .heading-kicker { font-size: 8px; }
   .heading-stats { display: flex; justify-content: space-between; margin-top: 25px; padding: 12px 0 0; border-top: 1px solid var(--line); }

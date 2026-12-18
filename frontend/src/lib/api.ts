@@ -58,7 +58,7 @@ export class RequestTimeoutError extends Error {
 async function requestJson<T>(
   path: string,
   init?: RequestInit,
-  { timeoutMs = 20000, timeoutMessage = 'The delivery service took too long to respond. Check whether the delivery appears in the list before trying again.' }: { timeoutMs?: number; timeoutMessage?: string } = {},
+  { timeoutMs = 60000, timeoutMessage = 'The delivery service took too long to respond. Check whether the delivery appears in the list before trying again.' }: { timeoutMs?: number; timeoutMessage?: string } = {},
 ): Promise<T> {
   const controller = new AbortController()
   const timeout = window.setTimeout(() => controller.abort(), timeoutMs)
