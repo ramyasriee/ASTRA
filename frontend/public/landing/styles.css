@@ -61,20 +61,17 @@ a {
 }
 
 .wordmark-mark {
-  position: relative;
-  display: inline-block;
-  width: 18px;
-  height: 18px;
-  border: 1.5px solid currentColor;
-  border-radius: 50%;
+  display: block;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
 }
 
-.wordmark-mark::after {
-  position: absolute;
-  inset: 4px;
-  border-radius: inherit;
-  background: var(--accent);
-  content: "";
+.closing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
 }
 
 .main-nav {
@@ -257,6 +254,31 @@ a {
 .button-link span {
   color: #ff806c;
   font-size: 15px;
+}
+
+.button-link svg {
+  width: 16px;
+  height: 16px;
+  color: #ff806c;
+}
+
+.button-link-secondary {
+  border: 1px solid var(--ink);
+  background: transparent;
+  color: var(--ink);
+}
+
+.button-link-secondary:hover {
+  background: var(--ink);
+  color: #fff;
+}
+
+.button-link:focus-visible,
+.main-nav a:focus-visible,
+.closing-foot a:focus-visible,
+.wordmark:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 5px;
 }
 
 .closing-foot {

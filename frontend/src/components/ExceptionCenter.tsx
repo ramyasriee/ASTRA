@@ -109,7 +109,7 @@ export function ExceptionCenter({ onChanged, onOpenShipment, onOpenInventory }: 
 
   return <main className="min-h-0 flex-1 overflow-y-auto">
     <div className="exception-heading">
-      <div><h2 className="text-2xl font-bold">Exception resolution</h2><p className="section-description mt-1">Review the evidence, assign the next step, and keep a record of the decision.</p></div>
+      <div><p className="section-description">Review the evidence, assign the next step, and keep a record of the decision.</p></div>
       <button type="button" className="secondary-button" onClick={() => setRefreshKey((key) => key + 1)} disabled={saving}><RefreshCw className="h-4 w-4" /> Refresh cases</button>
     </div>
     {data ? <div className="exception-summary" aria-label="Exception summary">

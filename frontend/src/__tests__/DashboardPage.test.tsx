@@ -130,7 +130,7 @@ describe('DashboardPage delivery workspace', () => {
     expect(screen.getByRole('tab', { name: /Exceptions/ })).toHaveTextContent('1')
     await user.click(screen.getByRole('button', { name: 'View delivery evidence' }))
     expect(await screen.findByText('Delivery journey')).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Deliveries' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Shipment tracking' })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('shows a useful connection message without a server error dump', async () => {
