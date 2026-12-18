@@ -150,6 +150,49 @@ export interface SupplierHealthOut {
   delayed_shipments: number
 }
 
+export interface SupplierDeliveryEvidence {
+  shipment_id: string
+  destination: string
+  product: string
+  quantity: number
+  promised_at: string
+  delivered_at: string
+  on_time: boolean
+  lateness_minutes: number
+  had_delay_incident: boolean
+  silence_incidents: number
+  telemetry_source: 'phone' | 'simulated' | 'mixed'
+}
+
+export interface SupplierScorecard {
+  supplier_id: string
+  name: string
+  location: string
+  score: number | null
+  on_time_delivery_pct: number | null
+  deliveries_without_delay_pct: number | null
+  completed_deliveries: number
+  delivered_quantity: number
+  average_lateness_minutes: number | null
+  average_lead_time_minutes: number | null
+  delay_incidents: number
+  silence_incidents: number
+  phone_deliveries: number
+  simulated_deliveries: number
+  active_shipments: number
+  current_delayed_shipments: number
+  outage_active: boolean
+  current_dispatch_reliability: number
+  recent_deliveries: SupplierDeliveryEvidence[]
+  score_explanation: string
+}
+
+export interface SupplierScorecardListResponse {
+  suppliers: SupplierScorecard[]
+  methodology: string
+  includes_demo_data: boolean
+}
+
 export interface ForecastPoint {
   hour_offset: number
   label: string

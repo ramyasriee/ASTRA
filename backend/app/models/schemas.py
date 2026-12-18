@@ -170,6 +170,49 @@ class SupplierHealthOut(BaseModel):
     delayed_shipments: int
 
 
+class SupplierDeliveryEvidenceOut(BaseModel):
+    shipment_id: str
+    destination: str
+    product: str
+    quantity: int
+    promised_at: datetime
+    delivered_at: datetime
+    on_time: bool
+    lateness_minutes: float
+    had_delay_incident: bool
+    silence_incidents: int
+    telemetry_source: str
+
+
+class SupplierScorecardOut(BaseModel):
+    supplier_id: str
+    name: str
+    location: str
+    score: float | None
+    on_time_delivery_pct: float | None
+    deliveries_without_delay_pct: float | None
+    completed_deliveries: int
+    delivered_quantity: float
+    average_lateness_minutes: float | None
+    average_lead_time_minutes: float | None
+    delay_incidents: int
+    silence_incidents: int
+    phone_deliveries: int
+    simulated_deliveries: int
+    active_shipments: int
+    current_delayed_shipments: int
+    outage_active: bool
+    current_dispatch_reliability: float
+    recent_deliveries: list[SupplierDeliveryEvidenceOut]
+    score_explanation: str
+
+
+class SupplierScorecardListResponse(BaseModel):
+    suppliers: list[SupplierScorecardOut]
+    methodology: str
+    includes_demo_data: bool
+
+
 class ForecastPoint(BaseModel):
     hour_offset: int
     label: str

@@ -211,6 +211,18 @@ For local phone testing, run the backend with `--host 0.0.0.0`, set `VITE_API_UR
 
 ---
 
+## Checkpoint 3: Supplier Scorecard
+
+The **Stock & restocking** workspace includes a read-only supplier scorecard. It uses existing shipment promises and append-only delivery events; no production reset or fabricated historical rows are needed.
+
+- **Observed demo score:** 80% on-time delivery rate + 20% completed deliveries without a recorded delay incident.
+- **Performance:** completed deliveries, delivered quantity, average lateness, and actual dispatch-to-delivery lead time.
+- **Reliability:** delay/silence incidents, current delayed shipments, and demo outage state. Current dispatch reliability remains the separate CP2 live heuristic, not a historical score.
+- **Evidence:** recent deliveries show promise versus actual delivery timestamps and phone/simulated provenance. Inter-hub transfers are excluded from supplier outcomes. Suppliers without completed deliveries show **Not enough delivery history**.
+- **Read-only:** viewing a scorecard never changes supplier selection, inventory, or restock dispatch. Demo availability is a separate explicit control.
+
+API: `GET /api/suppliers/scorecards` and `GET /api/suppliers/{supplier_id}/scorecard`. The UI refreshes this analysis on entry and every 30 seconds, outside the frequent inventory broadcast path. The branch isolates CP3 work as `cp3/supplier-scorecard`; no prior commit required a revert.
+
 ## End-to-End Demo Walkthrough (CP1 + CP2)
 
 1. **Live Truck Movement & Hub Pins (CP1 + CP2):** Open `http://localhost:5173`. Trucks drive across Bengaluru & Karnataka while bordered `HUB` pins display each regional hub's stock health.
