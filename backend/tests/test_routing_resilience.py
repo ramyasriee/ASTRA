@@ -48,6 +48,23 @@ async def test_startup_does_not_replan_current_road_routes(tmp_path, monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_creation_does_not_wait_for_simulator_tick_lock(tmp_path):
+    app = create_app(database_url=f"sqlite+aiosqlite:///{tmp_path / 'create_lock.db'}", start_background_tasks=False)
+    async with app.router.lifespan_context(app):
+        await app.state.simulator.lock.acquire()
+        try:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                response = await asyncio.wait_for(client.post("/api/shipments", json={
+                    "customer": "Busy simulator test", "hub_id": "HUB-ECITY", "sku_id": "SKU-COPY-20",
+                    "quantity": 5, "destination_lat": 12.9237, "destination_lng": 77.4987,
+                    "destination": "RVCE", "supplier_id": "SUP-03", "promised_in_minutes": 120,
+                }), timeout=2)
+                assert response.status_code == 201, response.text
+        finally:
+            app.state.simulator.lock.release()
+
+
+@pytest.mark.asyncio
 async def test_creation_returns_without_waiting_for_full_inventory_refresh(tmp_path, monkeypatch):
     app = create_app(database_url=f"sqlite+aiosqlite:///{tmp_path / 'fast_create.db'}", start_background_tasks=False)
 

@@ -103,13 +103,14 @@ async def create_operator_shipment(
     session: AsyncSession = Depends(get_db_session),
 ) -> ShipmentSummary:
     try:
-        async with request.app.state.simulator.lock:
-            return await create_shipment(
-                session,
-                body,
-                request.app.state.settings,
-                ws_manager=request.app.state.ws_manager,
-            )
+        # Shipment IDs have their own write lock. Do not queue operator actions
+        # behind an entire simulator telemetry and forecasting tick.
+        return await create_shipment(
+            session,
+            body,
+            request.app.state.settings,
+            ws_manager=request.app.state.ws_manager,
+        )
     except ShipmentCreationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

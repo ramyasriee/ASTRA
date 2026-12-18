@@ -282,9 +282,16 @@ class SimulatorRunner:
                 }
             )
 
-        # Match the database's bounded connection budget on small hosted Postgres
-        # pools instead of opening more concurrent ingestion sessions than allowed.
-        semaphore = asyncio.Semaphore(4)
+        # Leave database connections available for operator and phone writes.
+        # A full fleet tick can be slow; it must not occupy the whole pool.
+        semaphore = asyncio.Semaphore(2)
+
+        async def _send(event_body: dict[str, Any]) -> None:
+            async with semaphore:
+                try:
+                    await self._post_event(client, event_body)
+                except Exception as exc:
+                    logger.warning("Simulator event %s failed (%s): %s", event_body["shipment_id"], type(exc).__name__, exc)
 
         async def _send(event_body: dict[str, Any]) -> None:
             async with semaphore:
