@@ -3,7 +3,7 @@ import math
 from typing import Any
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
@@ -123,6 +123,36 @@ def compute_kpis(shipments: list[ShipmentSummary]) -> DashboardKPIs:
     )
 
 
+async def _dashboard_kpis(session: AsyncSession) -> DashboardKPIs:
+    status_counts = (
+        await session.execute(select(Shipment.status, func.count()).group_by(Shipment.status))
+    ).all()
+    counts = {status: count for status, count in status_counts}
+    total = sum(counts.values())
+    on_time = counts.get("on_time", 0)
+    delivered = counts.get("delivered", 0)
+    return DashboardKPIs(
+        total_promises=total,
+        on_time=on_time,
+        at_risk=counts.get("at_risk", 0),
+        silent=counts.get("silent", 0),
+        delivered=delivered,
+        promises_on_track_pct=round(((on_time + delivered) / total) * 100.0, 1) if total else 0.0,
+    )
+
+
+async def shipment_updated_message(session: AsyncSession, shipment_id: str) -> dict[str, Any]:
+    """Lightweight WebSocket update for high-frequency telemetry writes."""
+    summary = await get_shipment_summary(session, shipment_id)
+    kpis = await _dashboard_kpis(session)
+    return {
+        "type": "shipment_updated",
+        "simulated": True,
+        "shipment": summary.model_dump(mode="json"),
+        "kpis": kpis.model_dump(mode="json"),
+    }
+
+
 async def ensure_shipment_exists(session: AsyncSession, shipment_id: str) -> str:
     status = (
         await session.execute(select(Shipment.status).where(Shipment.id == shipment_id))
@@ -182,6 +212,18 @@ async def build_state_sync_message(
     }
 
 
+async def get_shipment_summary(session: AsyncSession, shipment_id: str) -> ShipmentSummary:
+    """Load one phone's current state without parsing every fleet route."""
+    stmt = _shipment_base_query().where(Shipment.id == shipment_id)
+    shipment = (await session.execute(stmt)).scalar_one_or_none()
+    if shipment is None:
+        raise ShipmentNotFoundError(shipment_id)
+    links_map = await _load_links_by_shipment(session, [shipment_id])
+    live = await session.get(LiveTracking, shipment_id)
+    route_plan = await session.get(ShipmentRoutePlan, shipment_id)
+    return _to_shipment_summary(shipment, links_map.get(shipment_id), live, route_plan)
+
+
 async def get_shipment_detail(session: AsyncSession, shipment_id: str) -> ShipmentDetailResponse:
     stmt = (
         _shipment_base_query()
@@ -192,9 +234,7 @@ async def get_shipment_detail(session: AsyncSession, shipment_id: str) -> Shipme
     if shipment is None:
         raise ShipmentNotFoundError(shipment_id)
 
-    links_map = await _load_links_by_shipment(session, [shipment.id])
-    live = await session.get(LiveTracking, shipment_id)
-    route_plan = await session.get(ShipmentRoutePlan, shipment_id)
+    summary = await get_shipment_summary(session, shipment_id)
     events = [
         EventOut(
             event_id=str(ev.event_id),
@@ -208,7 +248,7 @@ async def get_shipment_detail(session: AsyncSession, shipment_id: str) -> Shipme
     ]
     return ShipmentDetailResponse(
         simulated=True,
-        shipment=_to_shipment_summary(shipment, links_map.get(shipment.id), live, route_plan),
+        shipment=summary,
         events=events,
     )
 
@@ -417,16 +457,7 @@ async def ingest_event(
         if auto_dispatched > 0:
             await ws_manager.broadcast_json(await build_state_sync_message(session, resolved_settings))
         else:
-            dashboard = await list_shipments_dashboard(session)
-            updated_summary = next(s for s in dashboard.shipments if s.id == shipment.id)
-            await ws_manager.broadcast_json(
-                {
-                    "type": "shipment_updated",
-                    "simulated": True,
-                    "shipment": updated_summary.model_dump(mode="json"),
-                    "kpis": dashboard.kpis.model_dump(mode="json"),
-                }
-            )
+            await ws_manager.broadcast_json(await shipment_updated_message(session, shipment.id))
             if inventory_trigger is not None:
                 await ws_manager.broadcast_json(
                     await build_inventory_updated_message(session, resolved_settings)

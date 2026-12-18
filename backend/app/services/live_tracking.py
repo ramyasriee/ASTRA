@@ -9,7 +9,6 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
-import logging
 import uuid
 
 from sqlalchemy import delete, select
@@ -40,7 +39,12 @@ from app.models.tables import (
     utc_now,
 )
 from app.services.hubs import HubConflictError, HubNotFoundError, get_hub
-from app.services.ingestion import ingest_event, list_shipments_dashboard
+from app.services.ingestion import (
+    ShipmentNotFoundError,
+    get_shipment_summary,
+    ingest_event,
+    shipment_updated_message,
+)
 from app.services.routing import (
     PlannedRoute,
     haversine_km as distance_km,
@@ -60,9 +64,6 @@ class LiveTrackingError(Exception):
 
 class ShipmentCreationError(Exception):
     """Invalid hub, SKU, supplier, or inventory selection."""
-
-
-logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -113,11 +114,10 @@ async def get_live_tracking(session: AsyncSession, shipment_id: str) -> LiveTrac
 
 
 async def _summary(session: AsyncSession, shipment_id: str) -> ShipmentSummary:
-    dashboard = await list_shipments_dashboard(session)
-    shipment = next((s for s in dashboard.shipments if s.id == shipment_id), None)
-    if shipment is None:
-        raise LiveTrackingError(f"Shipment {shipment_id} not found")
-    return shipment
+    try:
+        return await get_shipment_summary(session, shipment_id)
+    except ShipmentNotFoundError as exc:
+        raise LiveTrackingError(str(exc)) from exc
 
 
 async def _broadcast_phone_update(
@@ -128,15 +128,10 @@ async def _broadcast_phone_update(
     """A phone action never waits for full-fleet forecasts just to acknowledge."""
     if ws_manager is None or ws_manager.active_count == 0:
         return
-    dashboard = await list_shipments_dashboard(session)
-    summary = next((shipment for shipment in dashboard.shipments if shipment.id == shipment_id), None)
-    if summary is not None:
-        await ws_manager.broadcast_json({
-            "type": "shipment_updated",
-            "simulated": True,
-            "shipment": summary.model_dump(mode="json"),
-            "kpis": dashboard.kpis.model_dump(mode="json"),
-        })
+    try:
+        await ws_manager.broadcast_json(await shipment_updated_message(session, shipment_id))
+    except ShipmentNotFoundError:
+        return
 
 
 async def create_shipment(

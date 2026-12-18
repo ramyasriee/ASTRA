@@ -9,7 +9,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app.main import create_app
 from app.models.tables import Event, InventoryItem, LiveTracking, ensure_utc, utc_now
-from app.services.live_tracking import connect_phone, send_phone_ping
+from app.services.live_tracking import connect_phone, release_phone, send_phone_ping
 from app.models.schemas import PhoneTelemetryRequest
 
 
@@ -145,6 +145,35 @@ async def test_phone_disconnect_and_gps_survive_a_busy_fleet_tick(tmp_path):
                 assert released.json()["telemetry_source"] == "simulated"
             finally:
                 app.state.simulator.lock.release()
+
+
+@pytest.mark.asyncio
+async def test_phone_updates_do_not_load_full_fleet_dashboards(tmp_path, monkeypatch):
+    app = create_app(
+        database_url=f"sqlite+aiosqlite:///{tmp_path / 'live_targeted_summary.db'}",
+        start_background_tasks=False,
+    )
+    async def fleet_dashboard_must_not_run(_session):
+        raise AssertionError("A phone update must not rebuild the entire fleet dashboard")
+
+    monkeypatch.setattr("app.services.live_tracking.list_shipments_dashboard", fleet_dashboard_must_not_run, raising=False)
+    async with app.router.lifespan_context(app):
+        async with app.state.session_factory() as session:
+            await connect_phone(
+                session, "SHP-101",
+                PhoneTelemetryRequest(lat=12.8452, lng=77.6602, device_label="Judge Phone"),
+                app.state.settings,
+                ws_manager=app.state.ws_manager,
+            )
+            moved = await send_phone_ping(
+                session, "SHP-101",
+                PhoneTelemetryRequest(lat=12.85, lng=77.665, accuracy=8),
+                app.state.settings,
+                ws_manager=app.state.ws_manager,
+            )
+            assert moved.shipment.last_lat == 12.85
+            released = await release_phone(session, "SHP-101", app.state.settings, app.state.ws_manager)
+            assert released.telemetry_source == "simulated"
 
 
 @pytest.mark.asyncio
