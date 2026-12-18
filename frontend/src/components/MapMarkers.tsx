@@ -48,14 +48,14 @@ function useMapMarker(map: maplibregl.Map, longitude: number, latitude: number, 
 
 export const ShipmentMarker = memo(function ShipmentMarker({ map, shipment, selected, onSelect }: { map: maplibregl.Map; shipment: ShipmentSummary; selected: boolean; onSelect: () => void }) {
   useMapMarker(map, shipment.last_lng, shipment.last_lat, `Delivery for ${shipment.customer}`, `${shipment.customer} · ${STATUS_META[shipment.status].label}${shipment.telemetry_source === 'phone' ? ' · Phone location' : ' · Demo movement'}`, selected, <>
-    <span className="marker-dot map-truck-dot" style={{ background: STATUS_META[shipment.status].color, boxShadow: shipment.telemetry_source === 'phone' ? '0 0 0 3px rgba(55,121,223,0.22)' : '' }} />
+    <span className="marker-dot map-truck-dot" style={{ background: STATUS_META[shipment.status].color, boxShadow: shipment.telemetry_source === 'phone' ? '0 0 0 4px rgba(17,17,15,0.18)' : '' }} />
     <span className="map-truck-label pointer-events-none">{shipment.customer}</span>
   </>, onSelect, 'truck')
   return null
 })
 
 export const HubMarker = memo(function HubMarker({ map, hub, onSelect }: { map: maplibregl.Map; hub: HubOut; onSelect: () => void }) {
-  const color = hub.worst_risk_tier === 'critical' || hub.worst_risk_tier === 'stocked_out' ? '#D65C64' : hub.worst_risk_tier === 'watch' ? '#D99A35' : '#36956E'
+  const color = hub.worst_risk_tier === 'critical' || hub.worst_risk_tier === 'stocked_out' ? '#F0442E' : hub.worst_risk_tier === 'watch' ? '#A87522' : '#397258'
   useMapMarker(map, hub.lng, hub.lat, `Warehouse ${hub.name}`, `${hub.name}${hub.at_risk_skus > 0 ? ` · ${hub.at_risk_skus} products need attention` : ''}`, false, <>
     <span className="hub-box" style={{ color }}><Warehouse className="h-3.5 w-3.5" aria-hidden="true" />{hub.at_risk_skus > 0 ? <span className="hub-alert-count">{hub.at_risk_skus}</span> : null}</span>
     <span className="map-hub-label pointer-events-none">{hub.name}</span>

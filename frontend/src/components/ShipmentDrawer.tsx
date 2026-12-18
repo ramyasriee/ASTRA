@@ -111,7 +111,7 @@ export function ShipmentDrawer({ shipmentId, liveShipment, linkedInventoryItem, 
           {events.length === 0 ? <div className="journey-step is-current"><span className="journey-dot" /><div><div className="text-[13px] font-semibold">{shipment.status === 'delivered' ? 'Delivered' : 'On the way to destination'}</div><div className="mt-1 flex items-start gap-1 text-xs text-[var(--muted)]"><MapPin className="mt-0.5 h-3 w-3 shrink-0" />{shipment.destination}</div></div></div> : null}
           {shipment.status === 'delivered' && !events.some((event) => event.type === 'delivered') ? <div className="journey-step is-complete"><span className="journey-dot" /><div className="flex items-center gap-1.5 text-[13px] font-semibold"><CheckCircle2 className="h-4 w-4 text-[var(--green)]" />Delivered successfully</div></div> : null}
         </div>
-        {linkedInventoryItem?.forecast.risk_drivers.length ? <p className="mt-5 rounded-xl bg-[var(--amber-soft)] p-3 text-xs leading-relaxed text-[var(--amber)]"><Package className="mr-1 inline h-3.5 w-3.5" />{readableRisk(linkedInventoryItem.forecast.risk_drivers[0])}</p> : null}
+        {linkedInventoryItem?.forecast.risk_drivers.length ? <p className="mt-5 border border-[var(--amber)] bg-[var(--amber-soft)] p-3 text-xs leading-relaxed text-[var(--amber)]"><Package className="mr-1 inline h-3.5 w-3.5" />{readableRisk(linkedInventoryItem.forecast.risk_drivers[0])}</p> : null}
       </div>
     </aside>
   )

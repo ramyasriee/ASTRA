@@ -211,14 +211,15 @@ export function DriverPage({ shipmentId }: { shipmentId: string }) {
   return (
     <main className="min-h-screen px-4 py-6 text-[var(--text)]">
       <div className="mx-auto max-w-lg space-y-4">
-        <header className="flex items-center gap-3 px-1 pb-2">
+        <header className="driver-header flex items-center gap-3 px-1 pb-4">
           <BrandMark />
-          <div><h1 className="brand-name">PaperTrail</h1><p className="section-description">Your delivery</p></div>
+          <div><h1 className="brand-name">ASTRA</h1><p className="section-description">PaperTrail / Your delivery</p></div>
           {shipment ? <span className={`status-pill ${STATUS_META[shipment.status].pillClass} ml-auto`}>{STATUS_META[shipment.status].label}</span> : null}
         </header>
         <section className="surface-card p-5">
           <p className="detail-label">Deliver to</p>
-          <h2 className="mt-2 text-xl font-bold">{shipment?.customer ?? 'Loading your delivery…'}</h2>
+          <p className="driver-page-heading">YOUR<br /><span>DELIVERY</span></p>
+          <h2 className="mt-4 text-xl font-bold">{shipment?.customer ?? 'Loading your delivery…'}</h2>
           {shipment ? <>
             <div className="mt-5 flex items-start gap-3 border-t border-[var(--line)] pt-5"><MapPin className="mt-0.5 h-5 w-5 shrink-0 text-[var(--blue)]" /><div><div className="detail-label">Destination</div><div className="mt-1 text-sm font-semibold">{shipment.destination}</div></div></div>
             <div className="mt-5 flex items-start gap-3"><Package className="mt-0.5 h-5 w-5 shrink-0 text-[var(--muted)]" /><div><div className="detail-label">Products</div><div className="mt-1 text-sm font-semibold">{shipment.quantity} × {shipment.product}</div></div></div>
@@ -229,7 +230,7 @@ export function DriverPage({ shipmentId }: { shipmentId: string }) {
           <h2 className="section-title">Share your location</h2><p className="section-description">This lets the delivery team follow your progress.</p>
           <label className="field-label mt-4" htmlFor="device-label">Your name or phone name<input className="text-field" id="device-label" value={deviceLabel} onChange={(event) => setDeviceLabel(event.target.value)} disabled={tracking} maxLength={80} /></label>
           {!tracking ? <button type="button" disabled={busy || !shipment} onClick={startTracking} className="primary-button mt-5 min-h-12 w-full text-sm"><Navigation className="h-5 w-5" />{busy ? 'Finding your location…' : shipment?.telemetry_source === 'phone' ? 'Reconnect my phone' : 'Start delivery'}</button> : <button type="button" onClick={stopWatching} className="secondary-button mt-5 min-h-12 w-full text-sm"><Square className="h-4 w-4" />Pause location sharing</button>}
-          <div className="mt-5 rounded-xl bg-[var(--blue-soft)] p-4 text-xs leading-relaxed text-[var(--text)]">
+          <div className="mt-5 border border-[var(--ink)] bg-[var(--accent-soft)] p-4 text-xs leading-relaxed text-[var(--text)]">
             <div className="flex items-center gap-2 font-semibold"><Radio className="h-4 w-4 text-[var(--blue)]" />{tracking ? 'Location sharing is on' : 'Phone not connected'}</div>
             <p className="mt-2 text-[var(--muted)]">Allow precise location. Keep this page open and your screen on. Closing or locking your phone can pause updates.</p>
             {tracking ? <p className="mt-2 text-[var(--muted)]">Your phone requests a fresh location every 5 seconds.</p> : null}
@@ -241,7 +242,7 @@ export function DriverPage({ shipmentId }: { shipmentId: string }) {
         </section> : null}
         {error ? <div role="alert" className="inline-alert"><TriangleAlert className="h-5 w-5 shrink-0" />{error}</div> : null}
         {tracking && !delivered ? <button type="button" disabled={busy || !position} onClick={() => void markDelivered()} className="primary-button min-h-12 w-full text-sm"><CheckCircle2 className="h-5 w-5" />Confirm delivery</button> : null}
-        {delivered ? <div className="rounded-2xl border border-[#cce8d9] bg-[var(--green-soft)] p-6 text-center text-[var(--green)]"><CheckCircle2 className="mx-auto mb-3 h-9 w-9" /><h2 className="text-lg font-bold">Delivery complete</h2><p className="mt-2 text-sm">The destination stock has been updated.</p></div> : null}
+        {delivered ? <div className="border border-[var(--green)] bg-[var(--green-soft)] p-6 text-center text-[var(--green)]"><CheckCircle2 className="mx-auto mb-3 h-9 w-9" /><h2 className="text-lg font-bold">Delivery complete</h2><p className="mt-2 text-sm">The destination stock has been updated.</p></div> : null}
         <p className="flex items-start justify-center gap-1.5 px-4 text-center text-[11px] leading-relaxed text-[var(--muted)]"><Smartphone className="mt-0.5 h-3.5 w-3.5 shrink-0" />Your location is used only for this delivery. Arrival estimates follow roads when available and don’t include live traffic.</p>
       </div>
     </main>

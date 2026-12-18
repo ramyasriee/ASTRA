@@ -43,19 +43,19 @@ export function InventoryPredictorView({ inventory, selectedItemId, onSelectItem
 
   return (
     <main className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-6 mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="inventory-kpis grid grid-cols-2 bg-white sm:grid-cols-4">
         {[
           { label: 'Products tracked', value: inventory.kpis.total_skus_tracked, note: 'Across active warehouses', icon: Boxes },
           { label: 'Healthy stock', value: inventory.kpis.healthy_count, note: 'Enough for expected demand', icon: CheckCircle2 },
           { label: 'Needs attention', value: atRiskCount, note: `${formatMoney(inventory.kpis.total_at_risk_value)} of stock at risk`, icon: TriangleAlert },
           { label: 'Restocks to review', value: inventory.kpis.pending_restocks, note: inventory.autopilot.autopilot_enabled ? 'Automatic restocking is on' : 'Approval is required', icon: Package },
-        ].map(({ label, value, note, icon: Icon }) => <div key={label} className="surface-card p-4"><div className="flex items-center justify-between gap-2"><span className="detail-label">{label}</span><Icon className="h-4 w-4 text-[var(--muted)]" /></div><div className="mt-2 text-2xl font-bold">{value}</div><p className="mt-1 text-[11px] text-[var(--muted)]">{note}</p></div>)}
+        ].map(({ label, value, note, icon: Icon }) => <div key={label} className="inventory-kpi"><div className="flex items-center justify-between gap-2"><span className="detail-label">{label}</span><Icon className="h-4 w-4 text-[var(--muted)]" /></div><strong>{value}</strong><p className="mt-2 text-[10px] text-[var(--muted)]">{note}</p></div>)}
       </div>
       <div className="inventory-grid">
         <div className="flex min-w-0 flex-col gap-4">
           <section className="surface-card p-5" aria-labelledby="supplier-title">
             <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 id="supplier-title" className="section-title">Suppliers</h2><p className="section-description">Current reliability and demonstration availability.</p></div><Factory className="h-5 w-5 text-[var(--muted)]" /></div>
-            <div className="mt-4 flex flex-wrap gap-2">{inventory.suppliers.map((supplier) => <button key={supplier.supplier_id} type="button" disabled={busy} onClick={() => onSupplierOutage(supplier.supplier_id)} className={`secondary-button justify-start text-left ${supplier.outage_active ? 'border-[#f0d4d7] bg-[var(--red-soft)] text-[var(--red)]' : ''}`} title="Toggle this supplier’s availability for the demo"><span className={`h-2 w-2 rounded-full ${supplier.outage_active ? 'bg-[var(--red)]' : 'bg-[var(--green)]'}`} /><span>{supplier.name}</span><span className="text-xs font-normal text-[var(--muted)]">{supplier.outage_active ? 'Unavailable in demo · restore' : `${Math.round(supplier.effective_reliability * 100)}% reliable`}</span></button>)}</div>
+            <div className="mt-4 flex flex-wrap gap-2">{inventory.suppliers.map((supplier) => <button key={supplier.supplier_id} type="button" disabled={busy} onClick={() => onSupplierOutage(supplier.supplier_id)} className={`secondary-button justify-start text-left ${supplier.outage_active ? 'border-[var(--red)] bg-[var(--red-soft)] text-[var(--red)]' : ''}`} title="Toggle this supplier’s availability for the demo"><span className={`h-2 w-2 rounded-full ${supplier.outage_active ? 'bg-[var(--red)]' : 'bg-[var(--green)]'}`} /><span>{supplier.name}</span><span className="text-xs font-normal text-[var(--muted)]">{supplier.outage_active ? 'Unavailable in demo · restore' : `${Math.round(supplier.effective_reliability * 100)}% reliable`}</span></button>)}</div>
           </section>
           <ForecastChart item={activeItem} />
           <section className="surface-card overflow-hidden" aria-labelledby="stock-title">
@@ -71,7 +71,7 @@ export function InventoryPredictorView({ inventory, selectedItemId, onSelectItem
               const badge = riskBadge(item.forecast.risk_tier)
               const isSurge = item.demand_multiplier > 1.05
               const availablePercent = Math.min(100, (item.available / Math.max(item.reorder_point * 2, 1)) * 100)
-              return <div key={item.id} className={`border-b border-[var(--line)] last:border-0 ${activeItem?.id === item.id ? 'bg-[var(--blue-soft)]' : ''}`}>
+              return <div key={item.id} className={`border-b border-[var(--line)] last:border-0 ${activeItem?.id === item.id ? 'bg-[var(--accent-soft)]' : ''}`}>
                 <button type="button" className="inventory-list-row !border-0 !bg-transparent" aria-pressed={activeItem?.id === item.id} onClick={() => onSelectItem(item.id)}>
                   <div className="min-w-[200px] flex-1"><div className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold">{item.sku_name}</span><span className={`status-pill ${badge.cls}`}>{badge.label}</span>{item.forecast.cold_start ? <span className="source-pill">Estimated demand</span> : null}</div><div className="mt-1.5 text-xs text-[var(--muted)]">{item.hub_name}</div></div>
                   <div className="w-28"><div className="text-sm font-semibold">{item.available.toFixed(0)} <span className="text-xs font-normal text-[var(--muted)]">{item.unit}</span></div><div className="stock-meter mt-2"><span className={item.forecast.risk_tier === 'healthy' ? 'bg-[var(--green)]' : 'bg-[var(--amber)]'} style={{ width: `${availablePercent}%` }} /></div><div className="mt-1 text-[11px] text-[var(--muted)]">available</div></div>
