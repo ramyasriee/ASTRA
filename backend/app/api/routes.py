@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,6 +12,9 @@ from app.models.schemas import (
     DemandSurgeRequest,
     EventIn,
     EventIngestResult,
+    ExceptionCaseOut,
+    ExceptionListResponse,
+    ExceptionUpdateRequest,
     HubCreateRequest,
     HubOut,
     HubUpdateRequest,
@@ -33,6 +38,13 @@ from app.services.hubs import (
     create_hub,
     delete_unused_hub,
     update_hub,
+)
+from app.services.exceptions import (
+    ExceptionNotFoundError,
+    ExceptionVersionConflictError,
+    get_exception,
+    list_exceptions,
+    update_exception,
 )
 from app.services.ingestion import (
     InvalidEventPayloadError,
@@ -116,6 +128,47 @@ async def create_operator_shipment(
             ws_manager=request.app.state.ws_manager,
         )
     except ShipmentCreationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/api/exceptions", response_model=ExceptionListResponse)
+async def get_exceptions(
+    request: Request,
+    include_resolved: bool = False,
+    status: Literal["open", "in_progress", "resolved"] | None = None,
+    severity: Literal["critical", "high", "medium"] | None = None,
+    kind: Literal["shipment", "inventory", "supplier"] | None = None,
+    session: AsyncSession = Depends(get_db_session),
+) -> ExceptionListResponse:
+    return await list_exceptions(session, request.app.state.settings, include_resolved, status, severity, kind)
+
+
+@router.get("/api/exceptions/{exception_id}", response_model=ExceptionCaseOut)
+async def get_exception_case(
+    exception_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> ExceptionCaseOut:
+    try:
+        return await get_exception(session, request.app.state.settings, exception_id)
+    except ExceptionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Exception case not found") from exc
+
+
+@router.patch("/api/exceptions/{exception_id}", response_model=ExceptionCaseOut)
+async def patch_exception(
+    exception_id: str,
+    body: ExceptionUpdateRequest,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> ExceptionCaseOut:
+    try:
+        return await update_exception(session, request.app.state.settings, exception_id, body)
+    except ExceptionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Exception case not found") from exc
+    except ExceptionVersionConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 

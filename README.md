@@ -215,6 +215,18 @@ For local phone testing, run the backend with `--host 0.0.0.0`, set `VITE_API_UR
 
 ---
 
+## Checkpoint 4: Exception Resolution
+
+The **Exceptions** workspace turns delayed/silent shipments, stockout forecasts, and demo supplier outages into deduplicated operational cases. Operators can assign ownership, start work, record notes, resolve with a reason, and reopen with a reason. Each decision is timestamped in an append-only activity trail.
+
+- Cases include live evidence and direct links to the existing delivery drawer or stock/restocking workspace.
+- Resolution does **not** imply physical recovery. The case separately shows whether its underlying signal remains active.
+- Version-checked updates return `409` on conflicting edits. Resolved history and signal-clear timestamps survive restarts.
+- Signal observations and decisions are additive and cleared by **Reset Demo** on both SQLite and Postgres.
+- API: `GET /api/exceptions`, `GET /api/exceptions/{id}`, and `PATCH /api/exceptions/{id}`. List filters support `include_resolved`, `status`, `severity`, and `kind`.
+
+See `docs/checkpoint-4.md` for the selected scope and implementation decisions. No external Checkpoint 4 specification was present in the repository.
+
 ## End-to-End Demo Walkthrough (CP1 + CP2)
 
 1. **Live Truck Movement & Hub Pins (CP1 + CP2):** Open `http://localhost:5173`. Trucks drive across Bengaluru & Karnataka while bordered `HUB` pins display each regional hub's stock health.

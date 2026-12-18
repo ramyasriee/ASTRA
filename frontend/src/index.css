@@ -29,7 +29,7 @@ html { background: var(--canvas); }
 body { margin: 0; min-width: 320px; min-height: 100vh; background: var(--canvas); color: var(--text); }
 button, input, select, textarea { font: inherit; }
 button, a, input, select { -webkit-tap-highlight-color: transparent; }
-button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible {
   outline: 3px solid rgba(55, 121, 223, 0.28);
   outline-offset: 3px;
 }
@@ -81,13 +81,13 @@ button:not(:disabled):active { box-shadow: 0 1px 3px rgba(49, 77, 107, 0.08); }
 @keyframes scenario-enter { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
 
 .field-label { display: flex; flex-direction: column; gap: 7px; color: #53647a; font-size: 12px; font-weight: 600; }
-.text-field, .select-field {
+.text-field, .select-field, .input-field {
   width: 100%; min-height: 42px; padding: 10px 12px; color: var(--text);
   background: #fff; border: 1px solid var(--line-strong); border-radius: 10px; font-size: 13px; font-weight: 400;
 }
-.text-field::placeholder { color: #97a4b5; }
+.text-field::placeholder, .input-field::placeholder { color: #97a4b5; }
 .search-field { padding-left: 36px; padding-right: 60px; }
-.text-field:focus, .select-field:focus { border-color: var(--blue); outline: 3px solid rgba(55, 121, 223, 0.1); }
+.text-field:focus, .select-field:focus, .input-field:focus { border-color: var(--blue); outline: 3px solid rgba(55, 121, 223, 0.1); }
 .field-help { color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.5; }
 
 .status-pill {
@@ -261,6 +261,36 @@ button:not(:disabled):active { box-shadow: 0 1px 3px rgba(49, 77, 107, 0.08); }
   .dialog-backdrop { padding: 10px; }
   .dialog-header, .dialog-body { padding: 17px; }
   .action-feedback { right: 16px; bottom: 16px; }
+}
+.exception-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding: 0 24px 20px; }
+.exception-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin: 0 24px 20px; overflow: hidden; background: var(--line); border: 1px solid var(--line); border-radius: 16px; }
+.exception-summary > div { display: flex; flex-direction: column; gap: 6px; padding: 15px 18px; background: var(--surface); }
+.exception-summary span { color: var(--muted); font-size: 12px; }
+.exception-summary strong { font-size: 24px; line-height: 1; }
+.exception-grid { display: grid; grid-template-columns: minmax(300px, 0.85fr) minmax(400px, 1.4fr); align-items: start; gap: 20px; padding: 0 24px 24px; }
+.exception-queue { overflow: hidden; }
+.exception-queue-row { display: block; width: 100%; padding: 17px 20px; background: var(--surface); border: 0; border-bottom: 3px solid transparent; border-top: 1px solid var(--line); cursor: pointer; }
+.exception-queue-row:first-child { border-top: 0; }
+.exception-queue-row:hover { background: var(--surface-soft); }
+.exception-queue-row.is-selected { background: var(--blue-soft); border-bottom-color: var(--blue); }
+.exception-queue-row:focus-visible { position: relative; z-index: 1; outline-offset: -3px; }
+.exception-detail { min-width: 0; overflow: hidden; }
+.exception-evidence { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; margin-bottom: 0; }
+.exception-evidence > div { min-width: 0; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.exception-evidence dt { color: var(--muted); font-size: 11px; }
+.exception-evidence dd { margin: 5px 0 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 600; line-height: 1.5; }
+@media (max-width: 1100px) {
+  .exception-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 900px) {
+  .exception-heading { padding: 0 16px 16px; }
+  .exception-summary { margin: 0 16px 16px; }
+  .exception-grid { padding: 0 16px 16px; }
+}
+@media (max-width: 560px) {
+  .view-tab { padding: 7px 8px; font-size: 11px; }
+  .exception-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .exception-evidence { grid-template-columns: 1fr; gap: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }

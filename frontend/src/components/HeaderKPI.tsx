@@ -1,13 +1,14 @@
-import { Boxes, Building2, Map, PackagePlus, Radio, Smartphone, Wifi } from 'lucide-react'
+import { Boxes, Building2, ClipboardCheck, Map, PackagePlus, Radio, Smartphone, Wifi } from 'lucide-react'
 import { BrandMark } from './BrandMark'
 import { formatTime } from '../lib/format'
 import type { ConnectionState, DashboardKPIs, InventoryKPIs } from '../lib/types'
 
-export type ControlRoomTab = 'dispatch' | 'inventory'
+export type ControlRoomTab = 'dispatch' | 'inventory' | 'exceptions'
 
 interface HeaderKPIProps {
   kpis: DashboardKPIs
   inventoryKpis?: InventoryKPIs | null
+  openExceptions?: number
   autopilotEnabled?: boolean
   activeTab?: ControlRoomTab
   onTabChange?: (tab: ControlRoomTab) => void
@@ -22,6 +23,7 @@ interface HeaderKPIProps {
 export function HeaderKPI({
   kpis,
   inventoryKpis,
+  openExceptions = 0,
   autopilotEnabled = false,
   activeTab = 'dispatch',
   onTabChange,
@@ -52,6 +54,10 @@ export function HeaderKPI({
             <Boxes className="h-4 w-4" aria-hidden="true" /> Stock & restocking
             {pendingRestocks > 0 ? <span className="rounded-full bg-[var(--amber-soft)] px-1.5 py-0.5 text-[11px] text-[var(--amber)]">{pendingRestocks}</span> : null}
             {autopilotEnabled ? <span className="text-[11px] font-normal text-[var(--green)]">Auto</span> : null}
+          </button>
+          <button type="button" role="tab" aria-selected={activeTab === 'exceptions'} className="view-tab" onClick={() => onTabChange?.('exceptions')}>
+            <ClipboardCheck className="h-4 w-4" aria-hidden="true" /> Exceptions
+            {openExceptions > 0 ? <span className="rounded-full bg-[var(--red-soft)] px-1.5 py-0.5 text-[11px] text-[var(--red)]">{openExceptions}</span> : null}
           </button>
         </nav>
         <div className="header-actions ml-auto flex items-center gap-2">

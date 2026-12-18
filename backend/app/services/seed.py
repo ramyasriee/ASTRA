@@ -10,6 +10,8 @@ from app.models.tables import (
     AgentRun,
     DemandHistory,
     Event,
+    ExceptionActivity,
+    ExceptionCase,
     Hub,
     HubState,
     InventoryItem,
@@ -630,7 +632,7 @@ async def reset_demo_data(session: AsyncSession, settings: Settings | None = Non
     if bind is not None and bind.dialect.name == "postgresql":
         await session.execute(
             text(
-                "TRUNCATE TABLE agent_runs, restock_recommendations, live_tracking, shipment_route_plans, "
+                "TRUNCATE TABLE exception_activities, exception_cases, agent_runs, restock_recommendations, live_tracking, shipment_route_plans, "
                 "shipment_inventory_links, events, shipments, promises, orders, suppliers, supplier_statuses, "
                 "agent_control_state RESTART IDENTITY CASCADE"
             )
@@ -638,6 +640,8 @@ async def reset_demo_data(session: AsyncSession, settings: Settings | None = Non
         await session.execute(delete(DemandHistory).where(DemandHistory.hub_id.in_(seeded_hub_ids)))
         await session.execute(delete(InventoryItem).where(InventoryItem.hub_id.in_(seeded_hub_ids)))
     else:
+        await session.execute(delete(ExceptionActivity))
+        await session.execute(delete(ExceptionCase))
         await session.execute(delete(AgentRun))
         await session.execute(delete(RestockRecommendation))
         await session.execute(delete(LiveTracking))
