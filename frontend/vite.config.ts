@@ -3,15 +3,20 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 function serveLandingDirectory(): Plugin {
+  const rewriteLandingUrl = (request: { url?: string }, _response: unknown, next: () => void) => {
+    if (request.url === '/landing' || request.url === '/landing/') {
+      request.url = '/landing/index.html'
+    }
+    next()
+  }
+
   return {
     name: 'serve-landing-directory',
     configureServer(server) {
-      server.middlewares.use((request, _response, next) => {
-        if (request.url === '/landing' || request.url === '/landing/') {
-          request.url = '/landing/index.html'
-        }
-        next()
-      })
+      server.middlewares.use(rewriteLandingUrl)
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(rewriteLandingUrl)
     },
   }
 }
