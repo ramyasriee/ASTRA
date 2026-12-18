@@ -39,7 +39,7 @@ export function ChaosPanel({ shipments, targetId, onTargetChange, speed, onSpeed
           {onSupplierOutage && target?.supplier_id ? <button type="button" className="secondary-button" disabled={busy} onClick={() => onSupplierOutage(target.supplier_id)}><Factory className="h-4 w-4" /> {target.supplier_name}: toggle availability</button> : null}
           <button type="button" className="danger-button ml-auto" disabled={busy} onClick={onReset}><RotateCcw className="h-4 w-4" /> Reset demo</button>
         </div>
-        <label className="mt-4 flex max-w-sm items-center gap-3 text-xs font-medium text-[var(--muted)]"><Gauge className="h-4 w-4" /><span className="whitespace-nowrap">Demo speed <strong className="text-[var(--text)]">{speed.toFixed(1)}×</strong></span><input id="simulator-speed-range" name="simulatorSpeed" aria-label="Demo speed" type="range" min={0.2} max={10} step={0.2} value={speed} onChange={(event) => onSpeedChange(Number(event.target.value))} className="w-full accent-[var(--blue)]" /></label>
+        <label className="mt-4 flex max-w-sm items-center gap-3 text-xs font-medium text-[var(--muted)]"><Gauge className="h-4 w-4" /><span className="whitespace-nowrap">Demo speed <strong className="text-[var(--text)]">{speed.toFixed(1)}×</strong></span><input id="simulator-speed-range" name="simulatorSpeed" aria-label="Demo speed" type="range" min={0.2} max={10} step={0.2} value={speed} onChange={(event) => onSpeedChange(Number(event.target.value))} className="w-full accent-[var(--accent)]" /></label>
       </div>
     </details>
   )

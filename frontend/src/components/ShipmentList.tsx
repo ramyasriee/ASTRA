@@ -66,7 +66,7 @@ export function ShipmentList(props: ShipmentListProps) {
           <Search className="pointer-events-none absolute left-3 top-3 z-10 h-4 w-4 text-[var(--muted)]" />
           <input id="shipment-search" name="shipmentSearch" value={searchQuery} onChange={(event) => onSearchChange(event.target.value)} aria-label="Search shipment" placeholder="Search customer or destination" className="text-field search-field" />
           {searchQuery ? <button type="button" aria-label="Clear search" onClick={() => onSearchChange('')} className="absolute right-9 top-2 flex h-7 w-7 items-center justify-center text-[var(--muted)]"><X className="h-4 w-4" /></button> : null}
-          <button type="submit" aria-label="Find on map" className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-md text-[var(--blue)] hover:bg-[var(--blue-soft)]"><ArrowRight className="h-4 w-4" /></button>
+          <button type="submit" aria-label="Find on map" className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center text-[var(--accent)] hover:bg-[var(--accent-soft)]"><ArrowRight className="h-4 w-4" /></button>
         </form>
         <div className="delivery-filters" aria-label="Filter deliveries">
           {([['all', `All ${allShipments.length}`], ['alerts', `Attention ${alertCount}`], ['on_time', `On the way ${onTimeCount}`], ['delivered', `Delivered ${deliveredCount}`]] as const).map(([key, label]) => (

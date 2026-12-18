@@ -98,7 +98,7 @@ export default function LiveMap({
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return
 
-    const lightStyle = 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json'
+    const lightStyle = 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json'
     const initialStyle: string | maplibregl.StyleSpecification = CARTO_API_KEY
       ? `${lightStyle}?key=${encodeURIComponent(CARTO_API_KEY)}`
       : lightStyle
@@ -228,8 +228,8 @@ export default function LiveMap({
         ))}
       </div>
       <div className="map-overlay pointer-events-none bottom-3 right-3 hidden gap-3 sm:flex" title="Solid lines follow roads. Dashed lines are used when a road route is unavailable.">
-        <span className="flex items-center gap-1.5"><span className="h-0.5 w-4 bg-[#7f9cbd]" />Road estimate</span>
-        <span className="flex items-center gap-1.5"><span className="w-4 border-t border-dashed border-[#7f9cbd]" />Direct estimate</span>
+        <span className="flex items-center gap-1.5"><span className="h-0.5 w-4 bg-[var(--ink)]" />Road estimate</span>
+        <span className="flex items-center gap-1.5"><span className="w-4 border-t border-dashed border-[var(--ink)]" />Direct estimate</span>
       </div>
     </div>
   )

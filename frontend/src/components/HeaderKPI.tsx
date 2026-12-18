@@ -34,24 +34,28 @@ export function HeaderKPI({
 }: HeaderKPIProps) {
   const needsAttention = kpis.at_risk + kpis.silent
   const pendingRestocks = inventoryKpis?.pending_restocks ?? 0
+  const dispatch = activeTab === 'dispatch'
+  const headlineValue = dispatch ? `${kpis.promises_on_track_pct.toFixed(0)}%` : inventoryKpis?.total_skus_tracked ?? '—'
+  const secondaryValue = dispatch ? kpis.on_time + kpis.at_risk + kpis.silent : pendingRestocks
   return (
     <header className="app-header">
       <div className="header-main">
-        <a href="/" className="flex items-center gap-3 text-[var(--text)] no-underline" aria-label="PaperTrail home">
+        <a href="/" className="brand-lockup" aria-label="PaperTrail home">
           <BrandMark />
-          <span>
-            <h1 className="brand-name">PaperTrail</h1>
-            <p className="brand-subtitle">Dunder Mifflin · Bengaluru and Karnataka</p>
+          <span className="brand-wordmark">
+            <span className="brand-name">ASTRA</span>
+            <span className="brand-product">PaperTrail</span>
           </span>
+          <span className="brand-subtitle">Supply chain control<br />Bengaluru & Karnataka</span>
         </a>
         <nav className="view-tabs" aria-label="Workspace">
           <button type="button" role="tab" aria-selected={activeTab === 'dispatch'} className="view-tab" onClick={() => onTabChange?.('dispatch')}>
-            <Map className="h-4 w-4" aria-hidden="true" /> Deliveries
+            <Map className="h-4 w-4" aria-hidden="true" /> Shipment tracking
           </button>
           <button type="button" role="tab" aria-selected={activeTab === 'inventory'} className="view-tab" onClick={() => onTabChange?.('inventory')}>
             <Boxes className="h-4 w-4" aria-hidden="true" /> Stock & restocking
-            {pendingRestocks > 0 ? <span className="rounded-full bg-[var(--amber-soft)] px-1.5 py-0.5 text-[11px] text-[var(--amber)]">{pendingRestocks}</span> : null}
-            {autopilotEnabled ? <span className="text-[11px] font-normal text-[var(--green)]">Auto</span> : null}
+            {pendingRestocks > 0 ? <span className="tab-count">{pendingRestocks}</span> : null}
+            {autopilotEnabled ? <span className="autopilot-note">Auto</span> : null}
           </button>
         </nav>
         <div className="header-actions ml-auto flex items-center gap-2">
@@ -59,20 +63,35 @@ export function HeaderKPI({
           {onCreateShipment ? <button type="button" className="primary-button" onClick={onCreateShipment}><PackagePlus className="h-4 w-4" aria-hidden="true" /> New delivery</button> : null}
         </div>
       </div>
+
+      <div className={`workspace-heading ${dispatch ? 'is-dispatch' : 'is-inventory'}`}>
+        <div className="heading-copy">
+          <p className="heading-kicker"><span aria-hidden="true" />{dispatch ? 'Real-time shipment visibility' : 'Predictive stock intelligence'}</p>
+          <h1 className="display-title" aria-label={dispatch ? 'Shipment tracking' : 'Inventory monitoring'}>
+            <span>{dispatch ? 'SHIPMENT' : 'INVENTORY'}</span>
+            <span>{dispatch ? 'TRACKING' : 'MONITORING'}</span>
+          </h1>
+        </div>
+        <div className="heading-stats" aria-label="Workspace highlights">
+          <div className="headline-stat"><strong>{headlineValue}{dispatch ? '' : <small> SKUs</small>}</strong><span>{dispatch ? `${kpis.promises_on_track_pct.toFixed(0)}% on track` : 'Products in view'}</span></div>
+          <div className="headline-stat"><strong>{secondaryValue}</strong><span>{dispatch ? 'Active shipments' : 'Restocks to review'}</span></div>
+        </div>
+      </div>
+
       <div className="header-summary">
-        <div className="summary-item"><span className="summary-dot bg-[#36956e]" /><span><strong>{kpis.on_time}</strong> on the way</span></div>
-        <div className="summary-item"><span className="summary-dot bg-[#d65c64]" /><span><strong>{kpis.at_risk}</strong> may arrive late</span></div>
-        <div className="summary-item"><span className="summary-dot bg-[#d99a35]" /><span><strong>{kpis.silent}</strong> without location</span></div>
-        <div className="summary-item"><span className="summary-dot bg-[#4b83d7]" /><span><strong>{kpis.delivered}</strong> delivered</span></div>
-        <div className="ml-auto flex flex-wrap items-center gap-x-5 gap-y-2">
+        <div className="summary-item"><span className="summary-dot bg-[var(--green)]" /><span><strong>{kpis.on_time}</strong><span className="summary-label">On the way</span></span></div>
+        <div className="summary-item"><span className="summary-dot bg-[var(--red)]" /><span><strong>{kpis.at_risk}</strong><span className="summary-label">May arrive late</span></span></div>
+        <div className="summary-item"><span className="summary-dot bg-[var(--amber)]" /><span><strong>{kpis.silent}</strong><span className="summary-label">Without location</span></span></div>
+        <div className="summary-item"><span className="summary-dot bg-[var(--ink)]" /><span><strong>{kpis.delivered}</strong><span className="summary-label">Delivered</span></span></div>
+        <div className="header-connections ml-auto flex flex-wrap items-center gap-x-5 gap-y-2">
           {simulated ? <span className="source-pill" title="Unassigned deliveries use demonstration movement"><Radio className="h-3.5 w-3.5" /> Demo fleet</span> : null}
           <span className="connection-note"><Smartphone className="h-3.5 w-3.5" /> {livePhoneCount === 0 ? 'No phones connected' : `${livePhoneCount} ${livePhoneCount === 1 ? 'phone' : 'phones'} connected`}</span>
           <span className="connection-note" role="status">
-            <Wifi className={`h-3.5 w-3.5 ${connectionState === 'connected' ? 'text-[var(--green)]' : 'text-[var(--amber)]'}`} />
-            {connectionState === 'connected' ? 'Updates on' : connectionState === 'reconnecting' ? 'Reconnecting…' : 'Connecting…'}
-            {lastUpdatedAt && connectionState === 'connected' ? <span className="hidden sm:inline"> · {formatTime(lastUpdatedAt)}</span> : null}
+            <Wifi className={`h-3.5 w-3.5 ${connectionState === 'connected' ? 'text-[var(--green)]' : 'text-[var(--red)]'}`} />
+            {connectionState === 'connected' ? 'Live updates' : connectionState === 'reconnecting' ? 'Reconnecting…' : 'Connecting…'}
+            {lastUpdatedAt && connectionState === 'connected' ? <span className="hidden sm:inline"> / {formatTime(lastUpdatedAt)}</span> : null}
           </span>
-          <span className="text-xs font-semibold text-[var(--text)]" title="Deliveries that are on time or completed">{kpis.promises_on_track_pct.toFixed(0)}% on track{needsAttention ? '' : ' · all clear'}</span>
+          {needsAttention === 0 ? <span className="all-clear">All clear</span> : null}
         </div>
       </div>
     </header>
